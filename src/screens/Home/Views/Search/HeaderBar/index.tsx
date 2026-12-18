@@ -1,0 +1,71 @@
+import { useRef, forwardRef, useImperativeHandle } from 'react'
+import { View } from 'react-native'
+
+// import music from '@/utils/musicSdk'
+import { BorderWidths } from '@/theme'
+// import InsetShadow from 'react-native-inset-shadow'
+import MfSelector, { type PickerHandle, type SearchPlatform } from './MfSelector'
+import SearchInput, { type SearchInputType, type SearchInputProps } from './SearchInput'
+import { createStyle } from '@/utils/tools'
+import { useTheme } from '@/store/theme/hook'
+export interface HeaderBarProps {
+  onSourceChange: (source: SearchPlatform) => void
+  onTipSearch: SearchInputProps['onChangeText']
+  onSearch: SearchInputProps['onSubmit']
+  onHideTipList: SearchInputProps['onBlur']
+  onShowTipList: SearchInputProps['onTouchStart']
+}
+
+export interface HeaderBarType {
+  setSourceList: PickerHandle['setSourceList']
+  setText: SearchInputType['setText']
+  blur: SearchInputType['blur']
+}
+
+
+export default forwardRef<HeaderBarType, HeaderBarProps>(({ onSourceChange, onTipSearch, onSearch, onHideTipList, onShowTipList }, ref) => {
+  const sourceSelectorRef = useRef<PickerHandle>(null)
+  const searchInputRef = useRef<SearchInputType>(null)
+  const theme = useTheme()
+
+  useImperativeHandle(ref, () => ({
+    setSourceList(list, source, includeMf) {
+      sourceSelectorRef.current?.setSourceList(list, source, includeMf)
+    },
+    setText(text) {
+      searchInputRef.current?.setText(text)
+    },
+    blur() {
+      searchInputRef.current?.blur()
+    },
+  }), [])
+
+
+  return (
+    <View style={{ ...styles.searchBar, borderBottomColor: theme['c-border-background'] }}>
+      <View style={styles.selector}>
+        <MfSelector ref={sourceSelectorRef} onSourceChange={onSourceChange} />
+      </View>
+      <SearchInput
+        ref={searchInputRef}
+        onChangeText={onTipSearch}
+        onSubmit={onSearch}
+        onBlur={onHideTipList}
+        onTouchStart={onShowTipList}
+      />
+    </View>
+  )
+})
+
+const styles = createStyle({
+  searchBar: {
+    flexDirection: 'row',
+    height: 38,
+    zIndex: 2,
+    paddingRight: 10,
+    borderBottomWidth: BorderWidths.normal,
+  },
+  selector: {
+    // width: 86,
+  },
+})

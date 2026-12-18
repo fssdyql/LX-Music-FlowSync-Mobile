@@ -1,0 +1,59 @@
+import { accountRevision, getAccountUrl } from '@/fs/accounts'
+import { toOldMusicInfo } from '@/utils'
+import settingState from '@/store/setting/state'
+import { pluginProviders, resolveMfTrack, sourceVersion } from './runtime'
+import { qualitySteps, resolveProviders, validateUrl } from './strategy'
+
+export const requestMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, exactOnly = false) => {
+  // A MusicFree search result can only be resolved by its originating plugin.
+  if (musicInfo.meta?.mf) {
+    const result = await resolveMfTrack(musicInfo.meta.mf, quality, exactOnly)
+    return { url: result.url, type: result.quality }
+  }
+  const account = accountRevision()
+  const active = () => account === accountRevision()
+  const mode = settingState.setting['common.sourcePlayMode']
+  // Resolve account URLs on the host. The plugin bridge receives only the
+  // public track fields, never headers, account data or the account URL.
+  const publicTrack = toOldMusicInfo(musicInfo)
+  const providers = pluginProviders(musicInfo.source, publicTrack)
+  const levels = qualitySteps(quality)
+  const getAccount = async(q: LX.Quality) => {
+    if (!active()) throw new Error('Source changed')
+    const result = await getAccountUrl(musicInfo, q)
+    if (!active()) throw new Error('Source changed')
+    return validateUrl(result)
+  }
+  try {
+    const url = await getAccount(quality)
+    if (active()) return { url, type: quality }
+  } catch {}
+  if (!exactOnly && levels.length > 1) providers.unshift({ id: 'account', qualities: levels.slice(1), getUrl: getAccount })
+  const result = await resolveProviders(providers, quality, mode, active, exactOnly)
+  return { url: result.url, type: result.quality }
+}
+
+// Keep signed links in memory only. The key distinguishes selection, mode,
+// platform switching permissions and requested tier; never reuse an old route.
+interface Link { url: string, quality: LX.Quality, expires: number }
+const links = new Map<string, Link>()
+const lastQuality = new Map<string, LX.Quality>()
+export const linkKey = (music: LX.Music.MusicInfoOnline, quality: LX.Quality, toggle: boolean) => {
+  return [sourceVersion(), accountRevision(), settingState.setting['common.sourcePlayMode'], music.source, music.id, quality, toggle].join(':')
+}
+export const readLink = (key: string): Link | undefined => {
+  const link = links.get(key)
+  if (link && link.expires > Date.now()) return link
+  links.delete(key)
+}
+export const saveLink = (key: string, url: string, quality: LX.Quality) => {
+  if (links.size >= 80) links.delete(links.keys().next().value as string)
+  links.set(key, { url, quality, expires: Date.now() + 180000 })
+  if (lastQuality.size >= 80) lastQuality.delete(lastQuality.keys().next().value as string)
+  lastQuality.set(url, quality)
+}
+export const linkQuality = (url: string) => lastQuality.get(url)
+export const clearResolvedLinks = () => {
+  links.clear()
+  lastQuality.clear()
+}
