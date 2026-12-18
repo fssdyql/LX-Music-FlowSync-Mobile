@@ -29,8 +29,8 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(({ onSourceChange, onTi
   const theme = useTheme()
 
   useImperativeHandle(ref, () => ({
-    setSourceList(list, source, includeMf) {
-      sourceSelectorRef.current?.setSourceList(list, source, includeMf)
+    setSourceList(list, source, type) {
+      sourceSelectorRef.current?.setSourceList(list, source, type)
     },
     setText(text) {
       searchInputRef.current?.setText(text)

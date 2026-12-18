@@ -221,6 +221,12 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       Promise.resolve(events.request.call(globalThis.lx, { source: data.source, action: data.action, info: data.info })).then(response => {
         let result
         switch (data.action) {
+          case 'mfCatalog':
+            if (!response || !Array.isArray(response.items)) throw new Error('Invalid catalog response')
+            result = { source: data.source, action: data.action, data: {
+              items: response.items, isEnd: response.isEnd === true, title: typeof response.title === 'string' ? response.title : '',
+            } }
+            break
           case 'mfSearch':
             result = { source: data.source, action: data.action, data: response }
             break
@@ -321,6 +327,8 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       sources: {},
       mfPlatform: typeof info.mfPlatform === 'string' ? info.mfPlatform.slice(0, 80) : '',
       mfSearch: info.mfSearch === true,
+      mfSearchTypes: Array.isArray(info.mfSearchTypes) ? ['music', 'songlist', 'album', 'artist'].filter(key => info.mfSearchTypes.includes(key)) : undefined,
+      mfCatalog: Array.isArray(info.mfCatalog) ? ['playlists', 'tags', 'import', 'charts', 'artistAlbums'].filter(key => info.mfCatalog.includes(key)) : [],
       mfName: typeof info.mfName === 'string' ? info.mfName.slice(0, 80) : '',
       mfVersion: typeof info.mfVersion === 'string' ? info.mfVersion.slice(0, 36) : '',
       mfAuthor: typeof info.mfAuthor === 'string' ? info.mfAuthor.slice(0, 80) : '',

@@ -98,7 +98,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props: ListMenuProps, re
         props.onAdd(selectInfo)
         break
       case 'fsDownload':
-        downloadRef.current?.show(selectInfo.musicInfo)
+        downloadRef.current?.show(selectInfo.selectedList?.length ? selectInfo.selectedList : selectInfo.musicInfo)
         break
       case 'catalogArtist':
       case 'catalogAlbum':

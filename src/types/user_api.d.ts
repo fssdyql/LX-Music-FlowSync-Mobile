@@ -21,6 +21,8 @@ declare namespace LX {
       mfUrl?: string
       mfFields?: Array<{ key: string, name: string, hint: string, type: 'text' | 'password' }>
       mfSearch?: boolean
+      mfSearchTypes?: Array<import('@/store/search/state').SearchType>
+      mfCatalog?: string[]
       origin?: string
       engine?: 'mf' | 'lx'
       id: string

@@ -13,7 +13,7 @@ final class FsPcmProcessor extends BaseAudioProcessor {
     final FsRenderers.OutputTracks tracks = new FsRenderers.OutputTracks();
     private volatile JSONObject settings;
     private JSONObject applied;
-    private FsDsp dsp;
+    private FsDsp[] processors;
     private volatile boolean analyse;
     private volatile int generation;
     private int appliedGeneration;
@@ -26,6 +26,7 @@ final class FsPcmProcessor extends BaseAudioProcessor {
         analyse = measure;
         generation++;
     }
+    boolean requiresPcm() { return settings != null || analyse; }
     void newTrack() { generation++; }
     long silenceMs() { return completedGeneration == generation ? quietMillis : 0; }
 
@@ -35,7 +36,7 @@ final class FsPcmProcessor extends BaseAudioProcessor {
     }
     @Override protected void onFlush() {
         applied = null;
-        dsp = null;
+        processors = null;
         quietFrames = quietMillis = 0;
     }
     @Override protected void onReset() { onFlush(); }
@@ -48,14 +49,21 @@ final class FsPcmProcessor extends BaseAudioProcessor {
         final boolean detect = analyse;
         final JSONObject target = settings;
         if (target != applied || appliedGeneration != epoch) {
-            dsp = target != null && channels <= 2 ? new FsDsp(target,rate,channels) : null;
+            // Each channel pair needs independent filter and delay history. Never bypass a
+            // whole surround mix just because the decoder produced more than two channels.
+            processors = target != null && channels > 0 && rate > 0 ? new FsDsp[(channels + 1) / 2] : null;
+            if (processors != null) {
+                for (int i = 0; i < processors.length; i++) {
+                    processors[i] = new FsDsp(target, rate, Math.min(2, channels - i * 2));
+                }
+            }
             applied = target;
             appliedGeneration = epoch;
             quietFrames = 0;
         }
         int bytes = input.remaining();
         ByteBuffer output = replaceOutputBuffer(bytes).order(ByteOrder.nativeOrder());
-        if (channels <= 0 || rate <= 0 || (!detect && dsp == null)) {
+        if (channels <= 0 || rate <= 0 || (!detect && processors == null)) {
             output.put(input);
             output.flip();
             return;
@@ -64,22 +72,22 @@ final class FsPcmProcessor extends BaseAudioProcessor {
         int end = input.limit() - 2 * channels;
         long frames = quietFrames;
         while (input.position() <= end) {
-            short a = input.getShort();
-            short b = channels > 1 ? input.getShort() : a;
-            // Detect on the dry input, so gain, reverb and volume never trigger/defeat tail trimming.
-            boolean silent = a >= -52 && a <= 52 && b >= -52 && b <= 52;
-            if (dsp == null) {
-                output.putShort(a);
-                if (channels > 1) output.putShort(b);
-            } else {
-                dsp.sample(a, b);
-                output.putShort(clip(dsp.l));
-                if (channels == 2) output.putShort(clip(dsp.r));
-            }
-            for (int ch = 2; ch < channels; ch++) {
-                short sample = input.getShort();
-                silent &= sample >= -52 && sample <= 52;
-                output.putShort(sample);
+            boolean silent = true;
+            for (int ch = 0; ch < channels; ch += 2) {
+                boolean paired = ch + 1 < channels;
+                short a = input.getShort();
+                short b = paired ? input.getShort() : a;
+                // Always measure the dry signal, even while applying gain or reverb.
+                silent &= a >= -52 && a <= 52 && b >= -52 && b <= 52;
+                if (processors == null) {
+                    output.putShort(a);
+                    if (paired) output.putShort(b);
+                } else {
+                    FsDsp dsp = processors[ch / 2];
+                    dsp.sample(a, b);
+                    output.putShort(clip(dsp.l));
+                    if (paired) output.putShort(clip(dsp.r));
+                }
             }
             frames = silent ? frames + 1 : 0;
         }

@@ -6,6 +6,24 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.1.1] FS Music - 2026-12-18
+
+### 新增
+
+- MusicFree（MF）插件搜索支持歌单、专辑和歌手。切换分类时，如果当前插件支持新分类，就会保留选源。可从歌手页查看歌曲和专辑，打开专辑浏览曲目。
+- 歌单和排行榜可选择支持相应功能的 MF 插件。支持浏览分类、收藏整张歌单，以及通过插件识别的链接或 ID 将歌单导入「我的列表」。
+- 在「设置 → 播放设置 → 优先播放音质」中新增 MF 独立偏好，可选「优先高音质」或「优先低音质」。播放和预加载使用同一偏好，手动指定的下载音质不受影响。
+
+### 优化与修复
+
+- LX 和 MF 单曲下载只显示能按指定档位获取链接的音质。多选下载显示全部档位，跳过本地文件和已在队列中的歌曲。
+- 兼容新旧 MF 歌单与搜索接口，保留插件和歌曲标识，减少同名歌曲串源。
+- 修复部分设备播放 FLAC、24 位及高采样率音乐时音效失效的问题。开启音效后先解码再处理，支持多声道音频。
+
+### 安装
+
+下载 `FS-Music-v0.1.1-arm64-v8a.apk`，可用 `SHA256SUMS` 校验文件。若已安装不同签名的测试版，请先备份应用数据和本地音乐。
+
 ## [0.1.0] FS Music - 2026-12-18
 
 首个 Android 版本，基于 LX Music 移动版 v1.9.4。使用独立包名，可与原版共存安装。提供 arm64-v8a 安装包。

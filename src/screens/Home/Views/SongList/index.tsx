@@ -1,3 +1,4 @@
+import MfCatalogPage from '@/fs/MfCatalogPage'
 import { useEffect, useRef } from 'react'
 import settingState from '@/store/setting/state'
 import Content from './Content'
@@ -10,7 +11,7 @@ import type { InitState as CommonState } from '@/store/common/state'
 
 const MAX_WIDTH = scaleSizeW(560)
 
-export default () => {
+const BuiltIn = () => {
   const drawer = useRef<DrawerLayoutFixedType>(null)
   const theme = useTheme()
 
@@ -56,3 +57,5 @@ export default () => {
     </DrawerLayoutFixed>
   )
 }
+
+export default () => <MfCatalogPage mode="playlists"><BuiltIn /></MfCatalogPage>

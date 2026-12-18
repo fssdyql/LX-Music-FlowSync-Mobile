@@ -24,10 +24,15 @@ import org.json.JSONObject;
 public final class FsAudio implements Player.Listener, Runnable {
     private AudioSink.AudioTrackConfig output;
     private Boolean requestedOffload;
+    private boolean pcmRequired;
     private long routeChangeAt;
     private void reconfigureOutput(boolean offload, TrackSelectionParameters.AudioOffloadPreferences prefs) {
-        if (requestedOffload != null && requestedOffload == offload) return;
-        boolean changed = requestedOffload != null;
+        boolean requirePcm = pcm.requiresPcm();
+        if (requestedOffload != null && requestedOffload == offload && pcmRequired == requirePcm) return;
+        // The first options update may arrive after playback has started. A passthrough
+        // renderer also needs re-selection when offload was already switched off.
+        boolean changed = requestedOffload != null || requirePcm;
+        pcmRequired = requirePcm;
         requestedOffload = offload;
         pcm.tracks.setPermitted(offload);
         // Recreate the renderer only when the effective output path changes. Retain

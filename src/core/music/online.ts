@@ -60,7 +60,7 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
     if (existing) return existing.url
   }
   const result = musicInfo.meta.mf
-    ? await resolveMfTrack(musicInfo.meta.mf, targetQuality)
+    ? await resolveMfTrack(musicInfo.meta.mf, targetQuality, false, quality == null ? settingState.setting['player.mfQuality'] ?? 'high' : undefined)
     : await handleGetOnlineMusicUrl({ musicInfo, quality: targetQuality, onToggleSource, isRefresh, allowToggleSource: canSwitch })
   // A different source may have been enabled during this request. Never cache under a newer selection.
   if (key === linkKey(musicInfo, targetQuality, canSwitch)) saveLink(key, result.url, result.quality)

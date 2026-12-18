@@ -29,6 +29,7 @@ const Item = ({ id, name }: {
 export default memo(() => {
   const t = useI18n()
   const theme = useTheme()
+  const mfQuality = useSettingValue('player.mfQuality')
   const disabled = useSettingValue('player.disableToggleSourceOnError')
   const names: Partial<Record<LX.Quality, string>> = {
     master: t('fs_source_quality_master'),
@@ -48,6 +49,11 @@ export default memo(() => {
         {
           playQualityList.map((q) => <Item name={names[q] ?? q} id={q} key={q} />)
         }
+      </View>
+      <Text style={{ marginTop: 10, marginBottom: 6 }}>{t('fs_mf_quality')}</Text>
+      <View style={styles.list}>
+        {(['high', 'low'] as const).map(value => <CheckBox key={value} need marginRight={8} check={mfQuality === value}
+          label={t(value === 'high' ? 'fs_mf_high' : 'fs_mf_low')} onChange={() => updateSetting({ 'player.mfQuality': value })} />)}
       </View>
       <Text size={13} color={theme['c-500']}>{t('fs_source_fallback')}</Text>
       <CheckBox check={disabled} label={t('fs_source_disable_toggle')} onChange={() => { updateSetting({ 'player.disableToggleSourceOnError': !disabled }) }} />

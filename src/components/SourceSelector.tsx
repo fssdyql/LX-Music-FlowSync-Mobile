@@ -1,4 +1,5 @@
-import { forwardRef, type Ref, useImperativeHandle, useMemo, useState } from 'react'
+import { MfCatalogContext } from './MfCatalogContext'
+import { useContext, forwardRef, type Ref, useImperativeHandle, useMemo, useState } from 'react'
 import { View } from 'react-native'
 
 import DorpDownMenu, { type DorpDownMenuProps as _DorpDownMenuProps } from '@/components/common/DorpDownMenu'
@@ -44,16 +45,23 @@ const Component = <S extends Sources>({ fontSize = 15, center, onSourceChange }:
 
   const sourceList_t = useSourceListI18n(list)
 
-  type DorpDownMenuProps = _DorpDownMenuProps<typeof sourceList_t>
-
-  const handleChangeSource: DorpDownMenuProps['onPress'] = ({ action }) => {
-    onSourceChange(action)
-    setSource(action)
+  const catalog = useContext(MfCatalogContext)
+  const menus: Array<{ label: string, action: string }> = [...sourceList_t]
+  for (const platform of catalog?.platforms ?? []) {
+    menus.push({ action: 'mf:' + platform.id, label: platform.label + ' · MF' })
+  }
+  const handleChangeSource: _DorpDownMenuProps<typeof menus>['onPress'] = ({ action }) => {
+    const plugin = catalog?.platforms.find(p => 'mf:' + p.id === action)
+    if (catalog && plugin) return catalog.choose(plugin)
+    const selected = list.find(id => id === action)
+    if (selected == null) return
+    onSourceChange(selected)
+    setSource(selected)
   }
 
   return (
     <DorpDownMenu
-      menus={sourceList_t}
+      menus={menus}
       center={center}
       onPress={handleChangeSource}
       fontSize={fontSize}

@@ -6,6 +6,8 @@ import SonglistList from './SonglistList'
 import { CatalogResults } from '@/fs/catalog/Catalog'
 import { isMf, type SearchPlatform } from './HeaderBar/MfSelector'
 import MfList from './MfList'
+import { pluginId } from '@/core/engines/mfTracks'
+import { MfSearchResults } from '@/fs/MfCatalogPage'
 interface Selection { text: string, source: SearchPlatform, type: SearchType }
 export interface ListType { loadList: (text: string, source: SearchPlatform, type: SearchType) => void }
 export default forwardRef<ListType, { onSearch: (keyword: string) => void }>(({ onSearch }, ref) => {
@@ -18,7 +20,10 @@ export default forwardRef<ListType, { onSearch: (keyword: string) => void }>(({ 
     else if (!isMf(query.source)) listRef.current?.loadList(query.text, query.source)
   }, [query])
   if (!query.text) return <BlankView ref={blankViewRef} onSearch={onSearch} />
-  if (isMf(query.source)) return <MfList key={query.source} keyword={query.text} source={query.source} />
+  if (isMf(query.source)) {
+    if (query.type === 'music') return <MfList key={query.source} keyword={query.text} source={query.source} />
+    return <MfSearchResults key={query.source + ':' + query.type} id={pluginId(query.source)} type={query.type} keyword={query.text} />
+  }
   if (query.type === 'songlist') return <SonglistList ref={listRef} />
   if (query.type === 'artist' || query.type === 'album') return <CatalogResults key={query.type} type={query.type} ref={listRef} />
   return <MusicList ref={listRef} />

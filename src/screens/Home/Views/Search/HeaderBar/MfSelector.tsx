@@ -1,3 +1,4 @@
+import type { SearchType } from '@/store/search/state'
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
 import { View } from 'react-native'
 import DorpDownMenu from '@/components/common/DorpDownMenu'
@@ -10,25 +11,26 @@ import type { Source } from '@/store/search/music/state'
 export type MfId = `mf:${string}`
 export type SearchPlatform = Source | MfId
 export function isMf(id: SearchPlatform): id is MfId { return id.startsWith('mf:') }
-export interface PickerHandle { setSourceList: (list: readonly Source[], active: Source, includeMf?: boolean) => void }
+export interface PickerHandle { setSourceList: (list: readonly Source[], active: SearchPlatform, type: SearchType) => void }
 export default forwardRef<PickerHandle, { onSourceChange: (source: SearchPlatform) => void }>(({ onSourceChange }, ref) => {
   const [sources, setSources] = useState<readonly Source[]>([])
   const [current, setCurrent] = useState<SearchPlatform>('kw')
-  const [includeMf, showMf] = useState(false)
-  const [extensions, setExtensions] = useState(getMfPlatforms)
+  const [type, setType] = useState<SearchType>('music')
+  const [, updateSources] = useState(0)
+  const extensions = getMfPlatforms(type)
   const builtIn = useSourceListI18n(sources)
-  useImperativeHandle(ref, () => ({ setSourceList(list, active, allow) {
-    setSources(list); setCurrent(active); showMf(!!allow)
+  useImperativeHandle(ref, () => ({ setSourceList(list, active, nextType) {
+    setSources(list); setCurrent(active); setType(nextType)
   } }), [])
-  useEffect(() => subscribeSessions(() => setExtensions(getMfPlatforms())), [])
+  useEffect(() => subscribeSessions(() => updateSources(revision => revision + 1)), [])
   const menus: Array<{label: string, action: SearchPlatform}> = [...builtIn]
-  if (includeMf) for (const ext of extensions) menus.push({ action: ext.id as MfId, label: ext.label })
+  for (const ext of extensions) menus.push({ action: ext.id as MfId, label: ext.label })
   const active = menus.find(m => m.action === current)
   useEffect(() => {
-    if (includeMf && isMf(current) && !active && sources.length) {
+    if (isMf(current) && !active && sources.length) {
       setCurrent(sources[0]); onSourceChange(sources[0])
     }
-  }, [current, active, includeMf, sources, onSourceChange])
+  }, [current, active, sources, onSourceChange])
   return <DorpDownMenu menus={menus} activeId={current} center fontSize={15} onPress={({ action }) => {
     setCurrent(action); onSourceChange(action)
   }}><View style={styles.source}><Text size={15} numberOfLines={1} style={{ textAlign: 'center' }}>{active?.label || ''}</Text></View></DorpDownMenu>

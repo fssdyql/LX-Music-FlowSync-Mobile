@@ -93,15 +93,25 @@ async function canWrite(folder?: DownloadFolder) {
   const permission = PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE
   return await PermissionsAndroid.check(permission) || await PermissionsAndroid.request(permission) === PermissionsAndroid.RESULTS.GRANTED
 }
-export async function enqueue(song: LX.Music.MusicInfoOnline, value: DownloadOptions) {
+export async function enqueueMany(songs: readonly LX.Music.MusicInfoOnline[], value: DownloadOptions) {
   await saveOptions(value)
   if (!await canWrite(value.folder)) return 'fs_dl_permission' as const
-  if (queue.some(q => q.song.id === song.id && ['waiting', 'active', 'publishing'].includes(q.state))) return 'fs_dl_duplicate' as const
-  queue.unshift({ id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), song, options: { ...value }, state: 'waiting', progress: 0 })
+  const pending = new Set(queue.filter(q => ['waiting', 'active', 'publishing'].includes(q.state)).map(q => q.song.id))
+  const added: Task[] = []
+  for (const song of songs) {
+    if (pending.has(song.id)) continue
+    pending.add(song.id)
+    added.push({ id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), song, options: { ...value }, state: 'waiting', progress: 0 })
+  }
+  if (!added.length) return 'fs_dl_duplicate' as const
+  queue.unshift(...added.reverse())
   emit()
   void drain()
   return 'fs_dl_queued' as const
 }
+
+export const enqueue = (song: LX.Music.MusicInfoOnline, value: DownloadOptions) => enqueueMany([song], value)
+
 export function cancel(id: string) {
   const task = queue.find(q => q.id === id)
   if (!task || !['waiting', 'active'].includes(task.state)) return

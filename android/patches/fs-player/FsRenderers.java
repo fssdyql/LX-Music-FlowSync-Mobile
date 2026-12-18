@@ -5,7 +5,11 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.os.Build;
+import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.audio.AudioOffloadSupport;
+import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.audio.AudioSink;
@@ -19,12 +23,28 @@ public final class FsRenderers extends DefaultRenderersFactory {
             boolean enableAudioTrackPlaybackParams) {
         // Float output skips custom audio processors in Media3. Normalize high-resolution sources
         // through the standard PCM converter before the stereo effects and silence detector.
-        return new DefaultAudioSink.Builder(context)
+        AudioSink sink = new DefaultAudioSink.Builder(context)
             .setAudioTrackProvider(pcm.tracks)
             .setAudioProcessors(new AudioProcessor[] {pcm})
             .setEnableFloatOutput(false)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .build();
+        // Disabling offload alone still permits encoded passthrough. Advertise only raw
+        // PCM while the software chain is required, so Media3 selects a real decoder.
+        return new ForwardingAudioSink(sink) {
+            private boolean bypassesPcm(Format format) {
+                return pcm.requiresPcm() && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType);
+            }
+            @Override public boolean supportsFormat(Format format) {
+                return !bypassesPcm(format) && super.supportsFormat(format);
+            }
+            @Override public int getFormatSupport(Format format) {
+                return bypassesPcm(format) ? SINK_FORMAT_UNSUPPORTED : super.getFormatSupport(format);
+            }
+            @Override public AudioOffloadSupport getFormatOffloadSupport(Format format) {
+                return pcm.requiresPcm() ? AudioOffloadSupport.DEFAULT_UNSUPPORTED : super.getFormatOffloadSupport(format);
+            }
+        };
     }
     /** The renderer has already decoded formats such as FLAC. Only request an
      * offloaded AudioTrack if Android accepts the exact PCM output parameters.

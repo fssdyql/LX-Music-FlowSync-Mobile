@@ -43,7 +43,7 @@ export default () => {
   }
 
   const handleConfigUpdated: typeof global.state_event.configUpdated = (keys, settings) => {
-    if (!keys.some(key => ['player.togglePlayMethod', 'player.playQuality', 'player.disableToggleSourceOnError', 'player.engineMode', 'common.sourcePlayMode', 'common.apiSources'].includes(key))) return
+    if (!keys.some(key => ['player.togglePlayMethod', 'player.playQuality', 'player.mfQuality', 'player.disableToggleSourceOnError', 'player.engineMode', 'common.sourcePlayMode', 'common.apiSources'].includes(key))) return
     if (!preloadMusicInfo.info || preloadMusicInfo.info.isTempPlay) return
     resetRandomNextMusicInfo()
     preloadMusicInfo.info = null

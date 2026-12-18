@@ -1,5 +1,6 @@
+import type { SearchType } from '@/store/search/state'
 import { registerDav, revokeDav, bindDav } from './webdavAuth'
-import { mfKey, mapMfTrack, type MfPlatform, type MfTrack } from './mfTracks'
+import { mfKey, mfQualities, mapMfTrack, type MfPlatform, type MfTrack } from './mfTracks'
 import BackgroundTimer from 'react-native-background-timer'
 import { destroyRuntime, loadScript, readPluginOptions } from '@/utils/nativeModules/userApi'
 import { getUserApiScript, saveMfManifest } from '@/utils/data'
@@ -15,6 +16,8 @@ interface Session {
   sources?: LX.UserApi.UserApiSources
   mfPlatform?: string
   mfSearch?: boolean
+  mfSearchTypes?: SearchType[]
+  mfCatalog?: string[]
   failure?: string
   timer?: number
 }
@@ -127,6 +130,8 @@ export const markReady = (runtimeId: string, status: boolean, info?: LX.UserApi.
       }).catch(() => {})
     }
     item.mfSearch = info?.mfSearch === true
+    item.mfSearchTypes = info?.mfSearchTypes
+    item.mfCatalog = info?.mfCatalog
   }
   const playable = item.sources && Object.values(item.sources).some(s => s.actions?.includes('musicUrl') && Array.isArray(s.qualitys) && s.qualitys.length)
   item.status = status && playable ? 'ready' : 'failed'
@@ -206,11 +211,14 @@ export const startSources = (reload: readonly string[] = []) => {
   for (const [session, item] of additions) initialize(session, item)
 }
 
-export const getMfPlatforms = (): MfPlatform[] => sessions.flatMap(s => {
-  if (s.status !== 'ready' || !s.mfPlatform || !s.mfSearch) return []
-  const other = sessions.filter(x => x.mfPlatform === s.mfPlatform && x.mfSearch)
+const supportsSearch = (s: Session, type: SearchType) => s.status === 'ready' && !!s.mfPlatform && !!s.mfSearch &&
+  (s.mfSearchTypes?.includes(type) ?? type === 'music')
+
+export const getMfPlatforms = (type: SearchType = 'music'): MfPlatform[] => sessions.flatMap(s => {
+  if (!supportsSearch(s, type)) return []
+  const other = sessions.filter(x => x.mfPlatform === s.mfPlatform && supportsSearch(x, type))
   const suffix = other.length > 1 ? ' ' + (other.indexOf(s) + 1) : ''
-  return [{ id: mfKey(s.id), label: s.mfPlatform + suffix }]
+  return [{ id: mfKey(s.id), label: s.mfPlatform! + suffix }]
 })
 const mfSession = (id: string) => {
   const item = sessions.find(x => x.id === id && x.status === 'ready' && !!x.mfPlatform)
@@ -219,8 +227,66 @@ const mfSession = (id: string) => {
   if (!source) throw Error(global.i18n.t('fs_no_playable'))
   return { item, source }
 }
+export type CatalogMode = 'playlists' | 'charts'
+export interface CatalogPlatform extends MfPlatform {
+  canImport: boolean
+  canBrowse: boolean
+  hasTags: boolean
+  runtimeId: string
+  artistAlbums?: boolean
+}
+export const getMfCatalogPlatforms = (mode: CatalogMode): CatalogPlatform[] => {
+  const enabled = sessions.filter(s => s.status === 'ready' && s.mfPlatform &&
+    (s.mfCatalog?.includes(mode) || (mode === 'playlists' && s.mfCatalog?.includes('import'))))
+  return enabled.map(s => {
+    const same = enabled.filter(other => other.mfPlatform === s.mfPlatform)
+    return { id: s.id, label: s.mfPlatform! + (same.length > 1 ? ' ' + (same.indexOf(s) + 1) : ''),
+      canImport: !!s.mfCatalog?.includes('import'), canBrowse: !!s.mfCatalog?.includes(mode),
+      hasTags: !!s.mfCatalog?.includes('tags'), runtimeId: s.runtimeId }
+  })
+}
+export type MfEntity = Exclude<SearchType, 'music'>
+export function getMfSearchSource(id: string, type: MfEntity): CatalogPlatform | undefined {
+  const session = sessions.find(s => s.id === id && supportsSearch(s, type))
+  if (!session) return
+  return { id, label: session.mfPlatform!, runtimeId: session.runtimeId, canImport: false, canBrowse: true, hasTags: false,
+    artistAlbums: session.mfCatalog?.includes('artistAlbums') }
+}
+
+export type CatalogRow = Record<string, unknown>
+export interface CatalogQuery {
+  kind: CatalogMode | 'playlist' | 'chart' | 'tags' | 'import' | 'album' | 'artist' | 'artistAlbums'
+  item?: CatalogRow
+  link?: string
+  page: number
+}
+export type EntityQuery = { kind: 'search', type: MfEntity, text: string, page: number }
+export async function fetchMfCatalog(platform: CatalogPlatform, query: CatalogQuery | EntityQuery) {
+  const { item, source } = mfSession(platform.id)
+  const { kind } = query
+  const allowed = kind === 'search' ? supportsSearch(item, query.type)
+    : kind === 'playlist' ? item.mfCatalog?.includes('playlists') || supportsSearch(item, 'songlist')
+    : kind === 'artist' || kind === 'artistAlbums' ? supportsSearch(item, 'artist')
+    : kind === 'album' ? supportsSearch(item, 'album') || supportsSearch(item, 'artist')
+    : item.mfCatalog?.includes(kind === 'chart' ? 'charts' : kind)
+  if (platform.runtimeId !== item.runtimeId || !allowed) throw Error('Source changed')
+  const response = await send(item.runtimeId, { source, action: kind === 'search' ? 'mfSearch' : 'mfCatalog', info: { type: null, musicInfo: query } })
+  if (!sessions.includes(item) || !Array.isArray(response?.data?.items)) throw Error('Catalog interrupted')
+  const rows: CatalogRow[] = response.data.items.filter((row: unknown) => row && typeof row === 'object' && !Array.isArray(row))
+  const songs = new Map<string, LX.Music.MusicInfoOnline>()
+  if (kind === 'playlist' || kind === 'chart' || kind === 'import' || kind === 'album' || kind === 'artist') {
+    for (const row of rows) {
+      const track = mapMfTrack(row, item.id, item.mfPlatform!, source)
+      if (track) songs.set(track.id, track)
+    }
+  }
+  const title = typeof response.data.title === 'string' ? response.data.title : ''
+  return { rows, songs: [...songs.values()], title, end: response.data.isEnd !== false || !rows.length }
+}
+
 export async function searchMf(id: string, text: string, page: number) {
   const { item, source } = mfSession(id)
+  if (!supportsSearch(item, 'music')) throw Error('Source changed')
   const response = await send(item.runtimeId, { source, action: 'mfSearch', info: { type: null, musicInfo: { text, page } } })
   if (!sessions.includes(item) || !Array.isArray(response?.data?.songs)) throw Error('Search interrupted')
   const unique = new Map<string, LX.Music.MusicInfoOnline>()
@@ -231,17 +297,19 @@ export async function searchMf(id: string, text: string, page: number) {
   }
   return { list: [...unique.values()], end: !!response.data.isEnd || !unique.size }
 }
-export async function resolveMfTrack(track: MfTrack, quality: LX.Quality, exactOnly = false) {
+export async function resolveMfTrack(track: MfTrack, quality: LX.Quality, exactOnly = false, preference?: 'high' | 'low') {
   const { item, source } = mfSession(track.pluginId)
+  const qualities = mfQualities(track.song).filter(q => item.sources![source].qualitys.includes(q))
   const provider: Provider = {
-    id: item.id, qualities: item.sources![source].qualitys,
+    id: item.id, qualities,
     getUrl: async type => {
       const response = await send(item.runtimeId, { source, action: 'musicUrl', info: { type, musicInfo: { __mfResult: track.song } } })
       if (!sessions.includes(item)) throw new Error('Source changed')
       return response.data.url
     },
   }
-  const result = await resolveProviders([provider], quality, 'quality', () => sessions.includes(item), exactOnly)
+  const result = await resolveProviders([provider], quality, 'quality', () => sessions.includes(item), exactOnly,
+    preference === 'low' ? [...qualities].reverse() : preference === 'high' ? qualities : undefined)
   if (!sessions.includes(item)) throw Error('Source changed')
   bindDav(track, item.runtimeId, result.url)
   return result

@@ -38,8 +38,8 @@ const firstSuccess = async(tasks: Array<Promise<ResolvedUrl>>): Promise<Resolved
   })
 }
 
-export const resolveProviders = async(providers: Provider[], requested: LX.Quality, mode: 'race' | 'quality', active: () => boolean, exactOnly = false): Promise<ResolvedUrl> => {
-  const steps = exactOnly ? [requested] : qualitySteps(requested)
+export const resolveProviders = async(providers: Provider[], requested: LX.Quality, mode: 'race' | 'quality', active: () => boolean, exactOnly = false, order?: LX.Quality[]): Promise<ResolvedUrl> => {
+  const steps = exactOnly ? [requested] : order ?? qualitySteps(requested)
   let finished = false
   const attempt = async(provider: Provider, quality: LX.Quality) => {
     if (finished || !active()) throw new Error('Source changed')

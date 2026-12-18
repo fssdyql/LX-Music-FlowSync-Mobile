@@ -1,3 +1,4 @@
+import { getMfPlatforms } from '@/core/engines/runtime'
 import { isMf, type SearchPlatform } from './HeaderBar/MfSelector'
 import { useRef, useEffect } from 'react'
 import { type LayoutChangeEvent, View } from 'react-native'
@@ -35,18 +36,11 @@ export default () => {
     void getSearchSetting().then(info => {
       // info.type = 'music'
       searchInfo.current.temp_source = info.temp_source
-      searchInfo.current.source = info.source
+      const options = info.type === 'songlist' ? searchSonglistState.sources : searchMusicState.sources
+      const source = options.includes(info.source) ? info.source : options[0]
+      searchInfo.current.source = source
       searchInfo.current.searchType = info.type
-      switch (info.type) {
-        case 'artist':
-        case 'album':
-        case 'music':
-          headerBarRef.current?.setSourceList(searchMusicState.sources, info.source, info.type === 'music')
-          break
-        case 'songlist':
-          headerBarRef.current?.setSourceList(searchSonglistState.sources, info.source)
-          break
-      }
+      headerBarRef.current?.setSourceList(options, source, info.type)
       headerBarRef.current?.setText(searchState.searchText)
       listRef.current?.loadList(searchState.searchText, searchInfo.current.source, searchInfo.current.searchType)
     })
@@ -55,9 +49,10 @@ export default () => {
       searchInfo.current.searchType = type
       const options = type === 'songlist' ? searchSonglistState.sources : searchMusicState.sources
       const selected = searchInfo.current.source
-      const next = isMf(selected) || !options.includes(selected) ? options[0] : selected
+      const supported = isMf(selected) ? getMfPlatforms(type).some(plugin => plugin.id === selected) : options.includes(selected)
+      const next = supported ? selected : options[0]
       searchInfo.current.source = next
-      headerBarRef.current?.setSourceList(options, next, type === 'music')
+      headerBarRef.current?.setSourceList(options, next, type)
       void saveSearchSetting({ type })
       listRef.current?.loadList(searchState.searchText, searchInfo.current.source, type)
     }

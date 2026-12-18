@@ -81,7 +81,8 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
       { action: 'changePosition', label: t('change_position') },
       { action: 'toggleSource', label: t('toggle_source') },
       { action: 'copyName', label: t('copy_name') },
-      { action: 'fsDownload', label: t('fs_download'), disabled: musicInfo.source === 'local' },
+      { action: 'fsDownload', label: t('fs_download'), disabled: selectInfoRef.current.selectedList?.length
+        ? selectInfoRef.current.selectedList.every(song => song.source === 'local') : musicInfo.source === 'local' },
       { action: 'catalogArtist', label: t('fs_show_artist'), disabled: !musicInfo.singer },
       { action: 'catalogAlbum', label: t('fs_show_album'), disabled: !('albumId' in musicInfo.meta && musicInfo.meta.albumId) && !musicInfo.meta.albumName },
       { action: 'musicSourceDetail', disabled: isLocal, label: t('music_source_detail') },
@@ -138,7 +139,7 @@ export default forwardRef<ListMenuType, ListMenuProps>((props, ref) => {
         props.onEditMetadata(selectInfo)
         break
       case 'fsDownload':
-        downloadRef.current?.show(selectInfo.musicInfo)
+        downloadRef.current?.show(selectInfo.selectedList?.length ? selectInfo.selectedList : selectInfo.musicInfo)
         break
       case 'catalogArtist':
       case 'catalogAlbum':

@@ -9,14 +9,30 @@ import { useI18n } from '@/lang'
 import { pop } from '@/navigation/utils'
 import { toast } from '@/utils/tools'
 import Text from '@/components/common/Text'
+import { requestMusicUrl } from '@/core/engines/resolve'
+import { subscribeSessions } from '@/core/engines/runtime'
+import { probeDownloadQualities } from './downloadQualities'
 import { qualityOrder } from '@/core/engines/strategy'
-import { chooseFolder, type DownloadOptions, initDownloads, saveOptions, enqueue } from './downloadQueue'
+import { chooseFolder, type DownloadOptions, initDownloads, saveOptions, enqueueMany } from './downloadQueue'
 import { PageFrame } from './Elements'
 import { openLibrary } from './LibraryRoute'
 
-export interface DownloadHandle { show: (song?: LX.Music.MusicInfo) => void }
+export interface DownloadHandle { show: (song?: LX.Music.MusicInfo | readonly LX.Music.MusicInfo[]) => void }
 type Song = LX.Music.MusicInfoOnline
-function Form({ song, close }: { song?: Song, close: () => void }) {
+function Form({ songs, isBatch, close }: { songs?: Song[], isBatch?: boolean, close: () => void }) {
+  const song = !isBatch && songs?.length === 1 ? songs[0] : undefined
+  const [tiers, setTiers] = useState<LX.Quality[]>(song ? [] : qualityOrder)
+  const [checking, setChecking] = useState(!!song)
+  const [revision, reload] = useState(0)
+  useEffect(() => {
+    if (!song) return
+    let live = true
+    setTiers([])
+    setChecking(true)
+    const unsubscribe = subscribeSessions(() => { live = false; reload(n => n + 1) })
+    void probeDownloadQualities(song, requestMusicUrl, () => live, setTiers).finally(() => { if (live) setChecking(false) })
+    return () => { live = false; unsubscribe() }
+  }, [song, revision])
   const t = useI18n()
   const c = useTheme()
   const [value, change] = useState<DownloadOptions>()
@@ -28,7 +44,7 @@ function Form({ song, close }: { song?: Song, close: () => void }) {
     return () => { live = false }
   }, [])
   if (!value) return null
-  const opts = value
+  const opts = tiers.length && !tiers.includes(value.quality) ? { ...value, quality: tiers[0] } : value
   const pickFolder = async() => {
     if (busy) return
     setBusy(true)
@@ -42,11 +58,11 @@ function Form({ song, close }: { song?: Song, close: () => void }) {
     master: t('fs_source_quality_master'), atmos: t('fs_source_quality_atmos'), atmos_plus: t('fs_source_quality_atmos_plus'),
   }
   const save = async() => {
-    if (busy) return
+    if (busy || !tiers.includes(opts.quality)) return
     setBusy(true)
     try {
-      if (song) {
-        const key = await enqueue(song, opts)
+      if (songs) {
+        const key = await enqueueMany(songs, opts)
         toast(t(key))
         if (key !== 'fs_dl_queued') return
       } else {
@@ -64,10 +80,13 @@ function Form({ song, close }: { song?: Song, close: () => void }) {
     <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingTop: 14, paddingRight: 14 }} keyboardShouldPersistTaps="handled">
       <SubTitle title={t('fs_dl_quality')}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-          {qualityOrder.map(tier => <View key={tier} style={{ minWidth: 125, width: '50%', paddingRight: 4 }}>
+          {tiers.map(tier => <View key={tier} style={{ minWidth: 125, width: '50%', paddingRight: 4 }}>
             <CheckBox need check={opts.quality === tier} onChange={() => update({ quality: tier })} marginBottom={9} label={labels[tier] || tier.toUpperCase()} />
           </View>)}
         </View>
+        {checking && <Text size={12} color={c['c-font-label']}>{t('fs_mf_checking')}</Text>}
+        {!checking && !tiers.length && <View><Text>{t('fs_mf_unavailable')}</Text>
+          <Button onPress={() => reload(n => n + 1)}>{t('fs_mf_retry')}</Button></View>}
         {flag('allowFallback', t('fs_convert'))}
         <Text color={c['c-font-label']} size={12}>{t(opts.allowFallback ? 'fs_dl_size' : 'fs_dl_strict_note')}</Text>
       </SubTitle>
@@ -94,7 +113,7 @@ function Form({ song, close }: { song?: Song, close: () => void }) {
     </ScrollView>
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingVertical: 12, paddingLeft: 10 }}>
       <Button onPress={close} disabled={busy}>{t('fs_cancel')}</Button>
-      <Button onPress={() => { void save() }} disabled={busy}>{t(song ? 'fs_dl_confirm' : 'fs_confirm')}</Button>
+      <Button onPress={() => { void save() }} disabled={busy || !tiers.length}>{t(songs ? 'fs_dl_confirm' : 'fs_confirm')}</Button>
     </View>
   </>
 }
@@ -105,19 +124,24 @@ export function DownloadPreferences({ componentId }: { componentId: string }) {
 }
 
 export const DownloadDialog = forwardRef<DownloadHandle>((_, ref) => {
-  const [song, select] = useState<Song>()
+  const [selection, select] = useState<{ songs: Song[], isBatch: boolean }>()
+  const songs = selection?.songs
   const dialog = useRef<DialogType>(null)
   const t = useI18n()
   useImperativeHandle(ref, () => ({ show(info) {
     if (!info) { openLibrary('options'); return }
-    if (info.source !== 'local') select(info)
-  } }), [])
-  useEffect(() => { if (song) dialog.current?.setVisible(true) }, [song])
-  if (!song) return null
+    const all: readonly LX.Music.MusicInfo[] = Array.isArray(info) ? info : [info as LX.Music.MusicInfo]
+    const online = all.filter((s): s is Song => s.source !== 'local')
+    if (online.length) select({ songs: online, isBatch: Array.isArray(info) })
+    else toast(t('fs_mf_unavailable'))
+  } }), [t])
+  useEffect(() => { if (songs) dialog.current?.setVisible(true) }, [songs])
+  if (!songs) return null
+  const song = songs[0]
   return <Dialog ref={dialog} height="78%" title={t('fs_dl_confirm')} onHide={() => select(undefined)}>
     <View style={{ flex: 1, minWidth: '90%' }}>
-      <Text size={16} numberOfLines={1} style={{ paddingHorizontal: 15, paddingTop: 14 }}>{song.name}{song.singer ? ' · ' + song.singer : ''}</Text>
-      <Form song={song} close={() => dialog.current?.setVisible(false)} />
+      <Text size={16} numberOfLines={1} style={{ paddingHorizontal: 15, paddingTop: 14 }}>{songs.length > 1 ? t('fs_download') + ' × ' + songs.length : song.name + (song.singer ? ' · ' + song.singer : '')}</Text>
+      <Form key={song.id + ':' + songs.length + ':' + selection?.isBatch} songs={songs} isBatch={selection?.isBatch} close={() => dialog.current?.setVisible(false)} />
     </View>
   </Dialog>
 })
