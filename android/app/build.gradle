@@ -10,6 +10,9 @@ import org.apache.tools.ant.taskdefs.condition.Os
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
  */
+project.ext.vectoricons = [iconFontNames: ['Feather.ttf']]
+apply from: file('../../node_modules/react-native-vector-icons/fonts.gradle')
+
 react {
     /* Folders */
     //   The root of your project, i.e. where "package.json" lives. Default is '..'

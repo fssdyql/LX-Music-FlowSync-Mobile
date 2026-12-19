@@ -1,3 +1,4 @@
+import { runAutoUpdates } from '@/core/autoUpdateLists'
 import { initSetting, showPactModal } from '@/core/common'
 import registerPlaybackService from '@/plugins/player/service'
 import initTheme from './theme'
@@ -61,6 +62,7 @@ export default async() => {
   bootLog('Common State inited.')
 
   void initSync(setting)
+  if (setting['common.isAgreePact']) void runAutoUpdates().catch(() => {})
   bootLog('Sync inited.')
 
   // syncSetting()

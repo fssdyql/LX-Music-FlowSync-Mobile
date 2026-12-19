@@ -1,3 +1,4 @@
+import type { SelectedFile } from '@/utils/fs'
 import { useEffect, useState, useRef, forwardRef, useImperativeHandle } from 'react'
 import { View } from 'react-native'
 import { externalStorageDirectoryPath, readDir } from '@/utils/fs'
@@ -71,6 +72,7 @@ interface ReadOptions {
   title: string
   dirOnly: boolean
   filter?: string[]
+  onFiles?: (files: SelectedFile[]) => void
 }
 const initReadOptions = {}
 export interface ListProps {
@@ -79,7 +81,7 @@ export interface ListProps {
 }
 
 export interface ListType {
-  show: (title: string, dir?: string, dirOnly?: boolean, filter?: string[]) => void
+  show: (title: string, dir?: string, dirOnly?: boolean, filter?: string[], onFiles?: ReadOptions['onFiles']) => void
   hide: () => void
 }
 
@@ -88,6 +90,7 @@ export default forwardRef<ListType, ListProps>(({
   onHide = () => {},
 }: ListProps, ref) => {
   const [path, setPath] = useState('')
+  const [picked, setPicked] = useState<Map<string, SelectedFile>>(new Map())
   const [list, setList] = useState<PathItem[]>([])
   const isUnmountedRef = useRef(true)
   const readOptions = useRef<ReadOptions>(initReadOptions as ReadOptions)
@@ -96,11 +99,13 @@ export default forwardRef<ListType, ListProps>(({
   const theme = useTheme()
 
   useImperativeHandle(ref, () => ({
-    show(title, dir = '', dirOnly = false, filter) {
+    show(title, dir = '', dirOnly = false, filter, onFiles) {
+      setPicked(new Map())
       readOptions.current = {
         title,
         dirOnly,
         filter,
+        onFiles,
       }
       modalRef.current?.setVisible(true)
       // void getSelectedManagedFolder().then(uri => {
@@ -147,11 +152,23 @@ export default forwardRef<ListType, ListProps>(({
     if (pathInfo.isDir) {
       void readDir(pathInfo.path, readOptions.current.dirOnly, readOptions.current.filter)
     } else {
-      onConfirm(pathInfo.path)
+      if (!readOptions.current.onFiles) return onConfirm(pathInfo.path)
+      setPicked(prev => {
+        const next = new Map(prev)
+        if (next.has(pathInfo.path)) next.delete(pathInfo.path)
+        else next.set(pathInfo.path, { path: pathInfo.path, name: pathInfo.name })
+        return next
+      })
       // setPath(pathInfo.path)
     }
   }
   const handleConfirm = () => {
+    if (readOptions.current.onFiles) {
+      if (!picked.size) return
+      modalRef.current?.setVisible(false)
+      readOptions.current.onFiles([...picked.values()])
+      return
+    }
     if (!path) return
     onConfirm(path)
   }
@@ -180,8 +197,8 @@ export default forwardRef<ListType, ListProps>(({
           onOpenDir={async(path) => readDir(path, readOptions.current.dirOnly, readOptions.current.filter, false, true)}
           title={readOptions.current.title}
           path={path} />
-        <Main list={list} toParentDir={toParentDir} onSetPath={onSetPath} loading={isReading} />
-        <Footer onConfirm={handleConfirm} onHide={handleHide} dirOnly={readOptions.current.dirOnly} />
+        <Main list={readOptions.current.onFiles ? list.map(row => row.isDir ? row : { ...row, checked: picked.has(row.path) }) : list} toParentDir={toParentDir} onSetPath={onSetPath} loading={isReading} />
+        <Footer selected={readOptions.current.onFiles ? picked.size : undefined} onConfirm={handleConfirm} onHide={handleHide} dirOnly={readOptions.current.dirOnly} />
       </View>
     </Modal>
   )

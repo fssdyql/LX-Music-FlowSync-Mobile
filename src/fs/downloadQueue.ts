@@ -4,6 +4,7 @@ import { type FileDetails, qualityMatches } from './fileQuality'
 import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native'
 import { getData, saveData } from '@/plugins/storage'
 import { downloadFile, temporaryDirectoryPath, stopDownload, unlink } from '@/utils/fs'
+import { writeDownloadCover } from './downloadCover'
 import { writeLyric } from '@/utils/localMediaMetadata'
 import { getMusicUrl, getLyricInfo } from '@/core/music'
 import { qualityOrder } from '@/core/engines/strategy'
@@ -15,6 +16,7 @@ export interface DownloadOptions {
   quality: LX.Quality
   sidecar: boolean
   embed: boolean
+  embedCover: boolean
   translation: boolean
   awlrc: boolean
   artistFirst: boolean
@@ -32,18 +34,18 @@ export interface Task extends Partial<FileDetails> {
   progress: number
   audio?: string
   lyric?: string
-  reason?: 'fs_quality_missing' | 'fs_tag_failed' | 'fs_no_side' | 'fs_dl_permission' | 'fs_dl_bad_file' | 'fs_dl_no_lyrics'
+  reason?: 'fs_quality_missing' | 'fs_tag_failed' | 'fs_no_side' | 'fs_dl_permission' | 'fs_dl_bad_file' | 'fs_dl_no_lyrics' | 'fs_cover_failed'
 }
 const native = NativeModules.FsDocuments as {
   audioStats: (path: string) => Promise<FileDetails>
   identify: (path: string) => Promise<string>
   publishAudio: (path: string, name: string, lyrics: string | null, destination: string) => Promise<{ audio: string, lyric?: string, uri: string, lyricUri?: string }>
-  chooseDownloadTree: (current: string) => Promise<DownloadFolder | null>
+  chooseDownloadTree: (current: string, oem: boolean) => Promise<DownloadFolder | null>
 }
 const queueKey = 'fs.download.queue.1'
 const optionsKey = 'fs.download.options.1'
 const listeners = new Set<() => void>()
-const defaults: DownloadOptions = { quality: '320k', embed: true, sidecar: true, translation: true, awlrc: true, artistFirst: true, allowFallback: false }
+const defaults: DownloadOptions = { quality: '320k', embed: true, embedCover: false, sidecar: true, translation: true, awlrc: true, artistFirst: true, allowFallback: false }
 let options = defaults
 let queue: Task[] = []
 let ready: Promise<void> | undefined
@@ -85,7 +87,7 @@ export async function saveOptions(value: DownloadOptions) {
   emit(false)
 }
 export const currentFolder = () => options.folder
-export const chooseFolder = async(folder?: DownloadFolder) => native.chooseDownloadTree(folder?.uri || '')
+export const chooseFolder = async(folder: DownloadFolder | undefined, oem: boolean) => native.chooseDownloadTree(folder?.uri || '', oem)
 async function canWrite(folder?: DownloadFolder) {
   if (folder?.uri) return true
   if (Platform.OS !== 'android') return false
@@ -226,6 +228,12 @@ async function drain(): Promise<void> {
     }
     const name = (opts.artistFirst ? [song.singer, song.name] : [song.name, song.singer]).filter(Boolean).join(' - ')
     const sidecar = opts.sidecar || item.reason === 'fs_tag_failed'
+    if (opts.embedCover) {
+      try { await writeDownloadCover(song, path) } catch {
+        partial = true
+        item.reason ??= 'fs_cover_failed'
+      }
+    }
     const saved = await native.publishAudio(path, name, sidecar && lyrics ? lyrics : null, opts.folder?.uri || '')
     Object.assign(item, saved)
     if (sidecar && lyrics && !saved.lyric) { partial = true; item.reason = 'fs_no_side' }

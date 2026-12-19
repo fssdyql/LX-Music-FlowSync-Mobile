@@ -52,7 +52,7 @@ const Checkbox = ({
   tintColors,
   ...rest
 }: Props) => {
-  const checked = status === 'checked'
+  const checked = status !== 'unchecked'
   const indeterminate = status === 'indeterminate'
 
   const icon = indeterminate
@@ -87,7 +87,7 @@ const Checkbox = ({
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="checkbox"
-      accessibilityState={{ disabled, checked }}
+      accessibilityState={{ disabled, checked: indeterminate ? 'mixed' : checked }}
       accessibilityLiveRegion="polite"
       style={{ ...styles.container, padding: PADDING, marginLeft: -PADDING }}
     >

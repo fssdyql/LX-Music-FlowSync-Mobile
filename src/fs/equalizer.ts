@@ -4,8 +4,8 @@ export const filterControls: Record<FilterType, { q: boolean, gain: boolean }> =
   peaking: { q: true, gain: true },
   lowshelf: { q: false, gain: true },
   highshelf: { q: false, gain: true },
-  lowpass: { q: false, gain: false },
-  highpass: { q: false, gain: false },
+  lowpass: { q: true, gain: false },
+  highpass: { q: true, gain: false },
   bandpass: { q: true, gain: false },
   notch: { q: true, gain: false },
 }

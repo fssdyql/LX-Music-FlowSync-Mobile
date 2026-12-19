@@ -77,20 +77,27 @@ export default memo(() => {
       </View>
     </SubTitle>
     <SubTitle title={t('fs_engine_title')}>
-      <View style={styles.line}>{engines.map((v, index) => <CheckBox key={v} marginBottom={5} need check={engine === v} label={['LX', 'MusicFree', t('fs_dual')][index]} onChange={() => {
-        if (v === engine) return
-        updateSetting({ 'player.engineMode': v })
-        startSources()
-      }} />)}</View>
+      <View style={styles.engines}>
+        {engines.map((v, index) => <View key={v} style={{ flex: [0.53, 1, 1.48][index], minWidth: 0 }}>
+          <CheckBox compact need check={engine === v} onChange={() => {
+            if (v === engine) return
+            updateSetting({ 'player.engineMode': v })
+            startSources()
+          }}>
+            <Text size={15} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{['LX', 'MusicFree', t('fs_dual')][index]}</Text>
+          </CheckBox>
+        </View>)}
+      </View>
     </SubTitle>
     <UserApiEditModal ref={lxDialog} />
     {showMF && <SourceManager dismiss={() => setShowMF(false)} />}
   </>
 })
 const styles = createStyle({
-  sourceRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
+  engines: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center', marginBottom: 4 },
+  sourceRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 1 },
   sourceName: { flex: 1, minWidth: 0 },
   sourceStatus: { maxWidth: '46%', textAlign: 'right', marginLeft: 8, marginRight: 12 },
   line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 6, marginBottom: 6 },
-  group: { marginBottom: 10 },
+  group: { marginBottom: 0 },
 })

@@ -1,3 +1,5 @@
+import { BackupPanel } from '@/fs/Panels'
+import { useI18n } from '@/lang'
 import { useMemo, useState, useEffect } from 'react'
 import { View, ScrollView, Alert } from 'react-native'
 import { Navigation } from 'react-native-navigation'
@@ -14,7 +16,8 @@ import { checkUpdate } from '@/core/version'
 import { initDeeplink } from '@/core/init/deeplink'
 import settingState from '@/store/setting/state'
 
-const Content = () => {
+const Content = ({ onImport }: { onImport?: () => void }) => {
+  const t = useI18n()
   const theme = useTheme()
 
   const openHomePage = () => {
@@ -60,13 +63,50 @@ const Content = () => {
         <Text selectable style={styles.bold} >九、接受协议{'\n'}</Text>
         <Text selectable style={styles.text} >9.1 若你使用了本项目，将代表你接受本协议。{'\n'}</Text>
         <Text selectable style={styles.text} >* 若协议更新，恕不另行通知，可到开源地址查看。</Text>
+        {onImport && <Text accessibilityRole="link" size={12}
+          style={{ ...textLinkStyle, marginTop: 10 }}
+          onPress={onImport}>{t('fs_pact_import')}</Text>}
       </ScrollView>
     </View>
   )
 }
 
-const Footer = ({ componentId }: { componentId: string }) => {
+const Footer = ({ isAgreePact, confirmBtn, handleRejct, handleConfirm }: {
+  isAgreePact: boolean
+  confirmBtn: { disabled: boolean, text: string }
+  handleRejct: () => void
+  handleConfirm: () => void
+}) => {
   const theme = useTheme()
+  return (
+    <>
+      {
+        isAgreePact
+          ? null
+          : (
+              <Text selectable style={styles.tip} size={13}>若你（使用者）接受以上协议，请点击下面的“接受”按钮签署本协议；若不接受，请点击“不接受”后退出软件并清除本软件的所有数据。</Text>
+            )
+      }
+      <View style={styles.btns}>
+        {
+          isAgreePact
+            ? null
+            : (
+                <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleRejct}>
+                  <Text color={theme['c-button-font']}>不接受</Text>
+                </Button>
+              )
+        }
+        <Button disabled={confirmBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleConfirm}>
+          <Text color={theme['c-button-font']}>{confirmBtn.text}</Text>
+        </Button>
+      </View>
+    </>
+  )
+}
+
+const PactModal = ({ componentId }: { componentId: string }) => {
+  const [importing, setImporting] = useState(false)
   const isAgreePact = useSettingValue('common.isAgreePact')
   // const checkUpdate = useDispatch('common', 'checkUpdate')
   const [time, setTime] = useState(20)
@@ -76,11 +116,9 @@ const Footer = ({ componentId }: { componentId: string }) => {
     // Navigation.dismissOverlay(componentId)
   }
 
-  const handleConfirm = () => {
-    let _isAgreePact = isAgreePact
-    if (!isAgreePact) updateSetting({ 'common.isAgreePact': true })
+  const finish = (first: boolean) => {
     void Navigation.dismissOverlay(componentId)
-    if (!_isAgreePact) {
+    if (first) {
       setTimeout(() => {
         Alert.alert(
           '',
@@ -126,40 +164,19 @@ const Footer = ({ componentId }: { componentId: string }) => {
       timeoutTools.clear()
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [isAgreePact])
 
-  return (
-    <>
-      {
-        isAgreePact
-          ? null
-          : (
-              <Text selectable style={styles.tip} size={13}>若你（使用者）接受以上协议，请点击下面的“接受”按钮签署本协议；若不接受，请点击“不接受”后退出软件并清除本软件的所有数据。</Text>
-            )
-      }
-      <View style={styles.btns}>
-        {
-          isAgreePact
-            ? null
-            : (
-                <Button style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleRejct}>
-                  <Text color={theme['c-button-font']}>不接受</Text>
-                </Button>
-              )
-        }
-        <Button disabled={confirmBtn.disabled} style={{ ...styles.btn, backgroundColor: theme['c-button-background'] }} onPress={handleConfirm}>
-          <Text color={theme['c-button-font']}>{confirmBtn.text}</Text>
-        </Button>
-      </View>
-    </>
-  )
-}
-
-const PactModal = ({ componentId }: { componentId: string }) => {
+  const accept = (restore: boolean) => {
+    if (importing || (!restore && confirmBtn.disabled)) return
+    if (!isAgreePact) updateSetting({ 'common.isAgreePact': true })
+    if (restore) setImporting(true)
+    else finish(!isAgreePact)
+  }
   return (
     <ModalContent>
-      <Content />
-      <Footer componentId={componentId} />
+      <Content onImport={isAgreePact ? undefined : () => accept(true)} />
+      <Footer isAgreePact={isAgreePact} confirmBtn={confirmBtn} handleRejct={handleRejct} handleConfirm={() => accept(false)} />
+      {importing && <BackupPanel restoreOnly close={restored => finish(!restored)} />}
     </ModalContent>
   )
 }

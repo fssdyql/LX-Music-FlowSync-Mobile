@@ -10,6 +10,8 @@ import { Icon } from '../Icon'
 
 export interface CheckBoxProps {
   check: boolean
+  compact?: boolean
+  indeterminate?: boolean
   label?: string
   children?: React.ReactNode
   onChange: (check: boolean) => void
@@ -23,7 +25,7 @@ export interface CheckBoxProps {
   helpDesc?: string
 }
 
-export default ({ check, label, children, onChange, helpTitle, helpDesc, disabled = false, need = false, marginRight = 0, marginBottom = 0, size = 1 }: CheckBoxProps) => {
+export default ({ check, compact, indeterminate, label, children, onChange, helpTitle, helpDesc, disabled = false, need = false, marginRight = 0, marginBottom = 0, size = 1 }: CheckBoxProps) => {
   const theme = useTheme()
   const [isDisabled, setDisabled] = useState(false)
   const tintColors = {
@@ -68,21 +70,21 @@ export default ({ check, label, children, onChange, helpTitle, helpDesc, disable
   }, [helpTitle, helpDesc, size])
 
 
-  const contentStyle = { ...styles.content, marginBottom: scaleSizeH(marginBottom) }
+  const contentStyle = { ...styles.content, ...(compact ? { marginRight: scaleSizeW(4) } : {}), marginBottom: scaleSizeH(marginBottom) }
   const labelStyle = { ...styles.label, marginRight: scaleSizeW(marginRight) }
 
   return (
     disabled
       ? (
           <View style={contentStyle}>
-            <CheckBox status={check ? 'checked' : 'unchecked'} disabled={true} tintColors={disabledTintColors} size={size} />
+            <CheckBox status={indeterminate ? 'indeterminate' : check ? 'checked' : 'unchecked'} disabled={true} tintColors={disabledTintColors} size={size} />
             <View style={labelStyle}>{label ? <Text style={styles.name} color={theme['c-500']} size={15 * size}>{label}</Text> : children}</View>
             {helpComponent}
           </View>
         )
       : (
           <View style={contentStyle}>
-            <CheckBox status={check ? 'checked' : 'unchecked'} disabled={isDisabled} onPress={handleLabelPress} tintColors={tintColors} size={size} />
+            <CheckBox status={indeterminate ? 'indeterminate' : check ? 'checked' : 'unchecked'} disabled={isDisabled} onPress={handleLabelPress} tintColors={tintColors} size={size} />
             <TouchableOpacity style={labelStyle} activeOpacity={0.3} onPress={handleLabelPress}>
               {label ? <Text style={styles.name} size={15 * size}>{label}</Text> : children}
             </TouchableOpacity>

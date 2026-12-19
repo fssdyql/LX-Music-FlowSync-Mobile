@@ -242,8 +242,19 @@ function EntityResults({ source, type, keyword }: Omit<MfSearchProps, 'id'> & { 
   const [entry, open] = useState<Entry>()
   const [album, openAlbum] = useState<Entry>()
   const [albums, showAlbums] = useState(false)
+  const [artistQuery, setArtistQuery] = useState('')
+  const [artist, setArtist] = useState<Entry>()
+  const openArtist = () => {
+    if (album) { openAlbum(undefined); showAlbums(false); return }
+    if (!entry) return
+    const name = field(entry.item.artist || entry.item.singer || entry.item.author).trim()
+    if (!name) { toast(t('fs_artist_missing')); return }
+    setArtistQuery(name)
+  }
   const back = () => {
-    if (album) openAlbum(undefined)
+    if (artist) setArtist(undefined)
+    else if (artistQuery) setArtistQuery('')
+    else if (album) openAlbum(undefined)
     else { open(undefined); showAlbums(false) }
   }
   return <View style={styles.fill}>
@@ -253,10 +264,14 @@ function EntityResults({ source, type, keyword }: Omit<MfSearchProps, 'id'> & { 
     {entry && <>
       <View style={[styles.header, { borderBottomColor: theme['c-border-background'] }]}>
         <Action label={t('fs_mf_back')} onPress={back} />
-        <View style={styles.fill}><Text size={15} numberOfLines={1}>{album?.title || entry.title}</Text></View>
+        <View style={styles.fill}><Text size={15} numberOfLines={1}>{artist?.title || artistQuery || album?.title || entry.title}</Text></View>
+        {!artistQuery && (album || (type === 'album' && getMfSearchSource(source.id, 'artist'))) && <Action label={t('fs_show_artist')} onPress={openArtist} />}
         {type === 'songlist' && <SavePlaylist key={entry.key} source={source} entry={entry} />}
       </View>
-      {type === 'artist' ? <>
+      {artistQuery ? (artist
+        ? <Tracks mode="artist" source={source} entry={artist} />
+        : <Browse source={source} mode="search" type="artist" keyword={artistQuery} onOpen={setArtist} />
+      ) : type === 'artist' ? <>
         <View style={album ? styles.hidden : styles.fill}>
           {source.artistAlbums && <View style={styles.row}>
             <Action label={t('fs_artist_songs')} disabled={!albums} onPress={() => showAlbums(false)} />

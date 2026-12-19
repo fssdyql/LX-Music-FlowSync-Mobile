@@ -65,7 +65,7 @@ export const wrapMF = (script: string, values: Record<string, string> = {}): str
       default: throw new Error('Unsupported MusicFree dependency: ' + name)
     }
   }
-  const env = { platform: 'android', os: 'android', version: '0.1.0', appVersion: '0.1.0', lang: 'zh-CN', getUserVariables: () => JSON.parse(${JSON.stringify(JSON.stringify(values))}) }
+  const env = { platform: 'android', os: 'android', version: '0.1.2', appVersion: '0.1.2', lang: 'zh-CN', getUserVariables: () => JSON.parse(${JSON.stringify(JSON.stringify(values))}) }
   Object.defineProperty(globalThis, 'getUserVariables', { value: env.getUserVariables, configurable: true })
   const process = { platform: 'android', env }
   const instantiate = () => {

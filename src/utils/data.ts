@@ -1,3 +1,4 @@
+import { readMFManifest } from '@/core/engines/mfManifest'
 import { parsePlugin } from '@/core/engines/pluginFile'
 import { getData, saveData, getAllKeys, removeDataMultiple, saveDataMultiple, removeData, getDataMultiple } from '@/plugins/storage'
 import { DEFAULT_SETTING, LIST_IDS, storageDataPrefix, type NAV_ID_Type } from '@/config/constant'
@@ -561,10 +562,11 @@ export async function installSourceBatch(packages: Array<import('@/core/engines/
       : pkg.origin ? next.find(x => x.origin === pkg.origin && (x.engine ?? 'lx') === pkg.engine) : undefined
     if (pkg.replaceId && !old) throw new Error('Unavailable plugin')
     const fields = matchInfo(pkg.script.match(/\/\*[\s\S]*?\*\//)?.[0] || '')
+    const manifest: ReturnType<typeof readMFManifest> = pkg.engine === 'mf' ? { mfFields: [], ...readMFManifest(pkg.script) } : {}
     const info: LX.UserApi.UserApiInfo = {
-      ...fields,
+      ...fields, ...manifest,
       id: old?.id || 'user_api_' + Date.now() + '_' + Math.random().toString(36).slice(2),
-      name: pkg.name, version: pkg.version, engine: pkg.engine,
+      name: manifest.mfName || manifest.mfPlatform || pkg.name, version: manifest.version || pkg.version, engine: pkg.engine,
       origin: pkg.origin, allowShowUpdateAlert: old?.allowShowUpdateAlert ?? true,
     }
     if (old) next[next.indexOf(old)] = info

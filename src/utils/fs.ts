@@ -1,9 +1,9 @@
+import { NativeModules } from 'react-native'
 import RNFS from 'react-native-fs'
 import {
   Dirs,
   FileSystem,
   AndroidScoped,
-  type OpenDocumentOptions,
   type Encoding,
   type HashAlgorithm,
   getExternalStoragePaths as _getExternalStoragePaths,
@@ -24,7 +24,12 @@ export const privateStorageDirectoryPath = Dirs.DocumentDir
 export const getExternalStoragePaths = async(is_removable?: boolean) => _getExternalStoragePaths(is_removable)
 
 export const selectManagedFolder = async(isPersist: boolean = false) => AndroidScoped.openDocumentTree(isPersist)
-export const selectFile = async(options: OpenDocumentOptions) => AndroidScoped.openDocument(options)
+export const selectPath = async(directory: boolean, persist: boolean, oem: boolean): Promise<string | null> =>
+  NativeModules.FsDocuments.choosePath(directory, persist, oem, false)
+
+export interface SelectedFile { path: string, name: string }
+export const selectFiles = async(oem: boolean): Promise<SelectedFile[] | null> =>
+  NativeModules.FsDocuments.choosePath(false, false, oem, true)
 export const removeManagedFolder = async(path: string) => AndroidScoped.releasePersistableUriPermission(path)
 export const getManagedFolders = async() => AndroidScoped.getPersistedUriPermissions()
 

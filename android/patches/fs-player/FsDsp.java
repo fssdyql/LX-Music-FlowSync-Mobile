@@ -74,8 +74,6 @@ final class FsDsp {
         private double b0 = 1, b1, b2, a1, a2;
         Filter(int rate, double frequency, double q, double gain, String type) {
             if (frequency >= rate * 0.49) return;
-            // A pass filter exposes cutoff only. Ignore resonance retained from another type.
-            if ("lowpass".equals(type) || "highpass".equals(type)) q = Math.sqrt(0.5);
             double omega = 2*Math.PI*frequency/rate;
             double c = Math.cos(omega), s = Math.sin(omega), alpha = s/(2*q);
             double a = Math.pow(10,gain/40), ap = a+1, am = a-1, k = Math.sqrt(2*a)*s;

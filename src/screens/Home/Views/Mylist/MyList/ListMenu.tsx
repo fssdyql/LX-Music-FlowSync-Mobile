@@ -1,9 +1,10 @@
-import { openLibrary } from '@/fs/LibraryRoute'
+import AutoUpdateDialog from '@/fs/AutoUpdateDialog'
 import { useRef, useImperativeHandle, forwardRef, useState } from 'react'
 import { useI18n } from '@/lang'
 import Menu, { type Menus, type MenuType, type Position } from '@/components/common/Menu'
 import { LIST_IDS } from '@/config/constant'
-import musicSdk from '@/utils/musicSdk'
+import { canSync } from '@/core/autoUpdateLists'
+import ListPositionDialog from '@/fs/OrderPage'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import listState from '@/store/list/state'
 
@@ -52,6 +53,8 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
   const t = useI18n()
   const menuRef = useRef<MenuType>(null)
   const selectInfoRef = useRef<SelectInfo>(initSelectInfo as SelectInfo)
+  const [moving, setMoving] = useState<string>()
+  const [updating, setUpdating] = useState(false)
   const [menus, setMenus] = useState<Menus>([])
   const [visible, setVisible] = useState(false)
 
@@ -83,7 +86,7 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
         userList = listInfo as LX.List.UserListInfo
         rename = true
         remove = true
-        sync = !!(userList.source && musicSdk[userList.source]?.songList)
+        sync = canSync(userList)
         break
     }
 
@@ -95,6 +98,7 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
       { action: 'duplicateMusic', label: t('lists__duplicate') },
       { action: 'local_file', disabled: !local_file, label: t('list_select_local_file') },
       { action: 'sync', disabled: !sync || !local_file, label: t('list_sync') },
+      { action: 'autoUpdate', label: t('fs_auto_update') },
       { action: 'import', label: t('list_import') },
       { action: 'export', label: t('list_export') },
       // { action: 'changePosition', label: t('change_position') },
@@ -112,7 +116,10 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
         onRename(selectInfo.listInfo as LX.List.UserListInfo)
         break
       case 'position':
-        openLibrary('order', selectInfo.listInfo.id)
+        setMoving(selectInfo.listInfo.id)
+        break
+      case 'autoUpdate':
+        setUpdating(true)
         break
       case 'sort':
         onSort(selectInfo.listInfo)
@@ -144,14 +151,9 @@ export default forwardRef<ListMenuType, ListMenuProps>(({
     }
   }
 
-  return (
-    visible
-      ? <Menu
-          ref={menuRef}
-          menus={menus}
-          onPress={handleMenuPress}
-          width={menuItemWidth}
-        />
-      : null
-  )
+  return visible ? <>
+    <Menu ref={menuRef} menus={menus} onPress={handleMenuPress} width={menuItemWidth} />
+    {updating && <AutoUpdateDialog onClose={() => setUpdating(false)} />}
+    {moving && <ListPositionDialog selected={moving} onClose={() => setMoving(undefined)} />}
+  </> : null
 })

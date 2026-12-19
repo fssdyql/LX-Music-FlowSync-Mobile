@@ -10,8 +10,8 @@ const key = 'musicFree.subscriptions'
 export interface Feed { title: string, url: string, checked: number, count: number }
 export const readFeeds = async() => (await getData<Feed[]>(key)) ?? []
 export const saveFeeds = async(feeds: Feed[]) => saveData(key, feeds)
-export async function readSourceFile(): Promise<string | null> {
-  const data = await NativeModules.FsDocuments.select('', null, null, false)
+export async function readSourceFile(oem: boolean, localPath?: string): Promise<string | null> {
+  const data = await NativeModules.FsDocuments.select('', null, null, false, oem, localPath ?? null)
   return typeof data === 'string' ? data : null
 }
 export async function getSourceText(address: string) {
@@ -33,6 +33,7 @@ export async function installPackages(packages: PluginPackage[]) {
   const selected = getSelectedSources()
   const changed = installed.filter(x => selected.includes(x.id)).map(x => x.id)
   if (changed.length) startSources(changed)
+  return installed
 }
 export async function installItems(items: FeedItem[], progress: (n: number) => void) {
   const failed: FeedItem[] = []

@@ -6,7 +6,7 @@ import { flushHistory } from './history'
 import { exclusiveStorage } from '@/plugins/storage'
 
 export const documents = NativeModules.FsDocuments as {
-  select: (name: string, text: string | null, password: string | null, encrypted: boolean) => Promise<string | boolean | null>
+  select: (name: string, text: string | null, password: string | null, encrypted: boolean, oem: boolean, localPath: string | null) => Promise<string | boolean | null>
 }
 type Row = [string, string]
 interface Archive {
@@ -23,13 +23,13 @@ async function snapshot(): Promise<Archive> {
   }
   return { type: 'fs-music-backup', version: 1, entries, accounts: await exportAccounts() }
 }
-export async function backup(password: string) {
+export async function backup(password: string, oem = false, localPath?: string) {
   await Promise.all([flushHistory(), flushDownloads()])
   const payload = await exclusiveStorage(snapshot)
-  return await documents.select('FS-Music-' + new Date().toISOString().slice(0, 10) + '.fsmb', JSON.stringify(payload), password, true)
+  return await documents.select('FS-Music-' + new Date().toISOString().slice(0, 10) + '.fsmb', JSON.stringify(payload), password, true, oem, localPath ?? null)
 }
-export async function readArchive(password: string) {
-  const contents = await documents.select('', null, password, true)
+export async function readArchive(password: string, oem = false, localPath?: string) {
+  const contents = await documents.select('', null, password, true, oem, localPath ?? null)
   if (typeof contents !== 'string') return null
   const archive = JSON.parse(contents) as Archive
   if (archive?.type !== 'fs-music-backup' || archive.version !== 1 || !Array.isArray(archive.entries) || !archive.entries.length || !('accounts' in archive)) throw Error('Invalid archive')

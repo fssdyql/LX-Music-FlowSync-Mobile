@@ -14,6 +14,7 @@ export interface PathItem {
   size?: number
   sizeText?: string
   disabled?: boolean
+  checked?: boolean
 }
 
 export default memo(({ item, onPress, rowInfo }: {
@@ -48,7 +49,8 @@ export default memo(({ item, onPress, rowInfo }: {
             }
           </View>
         ) : (
-          <TouchableOpacity style={styles.listItem} onPress={ () => { onPress(item) } }>
+          <TouchableOpacity style={styles.listItem} onPress={() => { onPress(item) }} accessibilityRole={item.checked == null ? 'button' : 'checkbox'} accessibilityState={{ checked: item.checked }}>
+              {item.checked != null && <Icon name={item.checked ? 'checkbox-marked' : 'checkbox-blank-outline'} color={item.checked ? theme['c-primary'] : theme['c-600']} size={22} style={{ marginRight: 8 }} />}
             <View style={styles.itemInfo}>
               <Text style={styles.listItemTitleText}>{item.name}</Text>
               <Text style={styles.listItemDesc} size={12} color={theme['c-font-label']} numberOfLines={1}>{item.mtime ? new Date(item.mtime).toLocaleString() : item.desc}</Text>

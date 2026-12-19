@@ -1,3 +1,4 @@
+import { useFilePicker, type FileTarget } from './useFilePicker'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Alert, ScrollView, View } from 'react-native'
 import Dialog, { type DialogType } from '@/components/common/Dialog'
@@ -43,13 +44,14 @@ function Form({ songs, isBatch, close }: { songs?: Song[], isBatch?: boolean, cl
     void initDownloads().then(v => { if (live) change({ ...v }) }).catch(fail)
     return () => { live = false }
   }, [])
+  const { choose, picker } = useFilePicker()
   if (!value) return null
   const opts = tiers.length && !tiers.includes(value.quality) ? { ...value, quality: tiers[0] } : value
-  const pickFolder = async() => {
+  const pickFolder = async({ oem, localPath }: FileTarget) => {
     if (busy) return
     setBusy(true)
     try {
-      const folder = await chooseFolder(opts.folder)
+      const folder = localPath ? { uri: localPath, name: localPath } : await chooseFolder(opts.folder, oem)
       if (folder) change({ ...opts, folder })
     } catch { Alert.alert(t('fs_dl_permission')) } finally { setBusy(false) }
   }
@@ -73,7 +75,7 @@ function Form({ songs, isBatch, close }: { songs?: Song[], isBatch?: boolean, cl
     } catch { fail() } finally { setBusy(false) }
   }
   const update = (patch: Partial<DownloadOptions>) => change(prev => prev && ({ ...prev, ...patch }))
-  const flag = (key: 'embed' | 'sidecar' | 'translation' | 'awlrc' | 'allowFallback', label: string) => (
+  const flag = (key: 'embedCover' | 'embed' | 'sidecar' | 'translation' | 'awlrc' | 'allowFallback', label: string) => (
     <CheckBox check={opts[key]} disabled={busy} label={label} marginBottom={8} onChange={flag => update({ [key]: flag })} />
   )
   return <>
@@ -97,6 +99,7 @@ function Form({ songs, isBatch, close }: { songs?: Song[], isBatch?: boolean, cl
       <SubTitle title={t('fs_dl_format')}>
         {flag('sidecar', t('fs_save_lyric'))}
         {flag('embed', t('fs_tag_lyric'))}
+        {flag('embedCover', t('fs_embed_cover'))}
         {(opts.sidecar || opts.embed) && <>
           {flag('translation', t('fs_translation'))}
           {flag('awlrc', t('fs_awlrc'))}
@@ -105,12 +108,13 @@ function Form({ songs, isBatch, close }: { songs?: Song[], isBatch?: boolean, cl
       <SubTitle title={t('fs_dl_dir')}>
         <Text selectable size={13} color={c['c-font-label']}>{opts.folder?.name || 'Music / FS Music'}</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginVertical: 8 }}>
-          <Button disabled={busy} onPress={() => { void pickFolder() }}>{t('fs_choose_folder')}</Button>
+          <Button disabled={busy} onPress={() => choose({ title: t('fs_choose_folder'), dirOnly: true }, target => { void pickFolder(target) })}>{t('fs_choose_folder')}</Button>
           {!!opts.folder && <Button disabled={busy} onPress={() => update({ folder: undefined })}>{t('fs_restore_folder')}</Button>}
         </View>
         {opts.sidecar && !opts.folder && <Text size={12} color={c['c-font-label']}>{t('fs_dl_lrc_loc')}</Text>}
       </SubTitle>
     </ScrollView>
+    {picker}
     <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingVertical: 12, paddingLeft: 10 }}>
       <Button onPress={close} disabled={busy}>{t('fs_cancel')}</Button>
       <Button onPress={() => { void save() }} disabled={busy || !tiers.length}>{t(songs ? 'fs_dl_confirm' : 'fs_confirm')}</Button>

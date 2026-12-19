@@ -1,3 +1,4 @@
+import { ArchiveButton } from '@/fs/Panels'
 import { memo, useRef } from 'react'
 import { StyleSheet, View } from 'react-native'
 
@@ -19,6 +20,7 @@ export default memo(() => {
         <View style={styles.list}>
           <Button onPress={() => listImportExportRef.current?.import()}>{t('setting_backup_part_import_list')}</Button>
           <Button onPress={() => listImportExportRef.current?.export()}>{t('setting_backup_part_export_list')}</Button>
+          <ArchiveButton />
           {/* <Button onPress={() => importAndExportData('import', 'setting')}>{t('setting_backup_part_import_setting')}</Button>
           <Button onPress={() => importAndExportData('export', 'setting')}>{t('setting_backup_part_export_setting')}</Button> */}
         </View>
@@ -37,5 +39,7 @@ export default memo(() => {
 const styles = StyleSheet.create({
   list: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 6,
   },
 })

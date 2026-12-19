@@ -1,3 +1,4 @@
+import { useFilePicker, type FileTarget } from './useFilePicker'
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, SectionList, TouchableOpacity, View } from 'react-native'
 import Text from '@/components/common/Text'
@@ -17,13 +18,17 @@ export default function HistoryPage({ componentId }: { componentId: string }) {
   const [search, show] = useState(false)
   useEffect(() => subscribeHistory(() => setRows([...readHistory()])), [])
   const fail = () => { Alert.alert(t('fs_failed')) }
-  const load = async() => {
-    const file = await documents.select('', null, null, false)
+  const { choose, picker } = useFilePicker()
+  const load = () => choose({ title: t('fs_import'), filter: ['json'] }, target => { void importFile(target).catch(fail) })
+  const importFile = async({ oem, localPath }: FileTarget) => {
+    const file = await documents.select('', null, null, false, oem, localPath ?? null)
     if (typeof file !== 'string') return
     const data = parseHistory(file)
     Alert.alert(t('fs_import'), String(data.length), [{ text: t('fs_cancel'), style: 'cancel' }, { text: t('fs_merge'), onPress: () => { void replaceHistory(data, true).catch(fail) } }, { text: t('fs_replace'), onPress: () => { void replaceHistory(data, false).catch(fail) } }])
   }
-  const save = () => { void documents.select('lx-play-history-' + new Date().toISOString().slice(0, 10) + '.json', serializeHistory(readHistory()), null, false).catch(fail) }
+  const save = () => choose({ title: t('fs_export'), dirOnly: true }, ({ oem, localPath }) => {
+    void documents.select('lx-play-history-' + new Date().toISOString().slice(0, 10) + '.json', serializeHistory(readHistory()), null, false, oem, localPath ?? null).catch(fail)
+  })
   const clear = () => Alert.alert(t('fs_emptyHistory'), '', [{ text: t('fs_cancel') }, { text: t('fs_confirm'), onPress: () => { void replaceHistory([], false).catch(fail) } }])
   const sections = useMemo(() => {
     const grouped = new Map<string, PlayHistoryRecord[]>()
@@ -58,10 +63,11 @@ export default function HistoryPage({ componentId }: { componentId: string }) {
     </View>
     <View style={{ paddingHorizontal: 15, flexDirection: 'row', alignItems: 'center' }}>
       <Text numberOfLines={2} style={{ flex: 1 }} size={13} color={c['c-500']}>{visibleRecords.length} {t('fs_songs')} · {Math.floor(visibleRecords.reduce((a, x) => a + x.durationMs, 0) / 60000)} {t('fs_minutes')}</Text>
-      <GlyphButton name="add_folder" label={t('fs_import')} onPress={() => { void load().catch(fail) }} />
+      <GlyphButton name="add_folder" label={t('fs_import')} onPress={() => { load() }} />
       <GlyphButton name="share" label={t('fs_export')} disabled={!rows.length} onPress={save} />
       <GlyphButton name="eraser" label={t('fs_clear')} disabled={!rows.length} onPress={clear} />
     </View>
+    {picker}
     <SectionList sections={filtered} stickySectionHeadersEnabled keyExtractor={item => item.recordId} ListEmptyComponent={<Empty icon="music_time" title={t('fs_none')} hint={text ? undefined : t('fs_empty_plays')} />} renderSectionHeader={({ section }) => <View style={{ backgroundColor: c['c-content-background'], paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: c['c-border-background'] }}>
       <Text size={13} color={c['c-primary-font']} >{showDay(section.title)}  ·  {section.data.length}</Text>
     </View>} renderItem={({ item }) => {

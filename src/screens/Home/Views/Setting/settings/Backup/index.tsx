@@ -1,4 +1,3 @@
-import { ArchiveButton } from '@/fs/Panels'
 import { useI18n } from '@/lang'
 import { memo } from 'react'
 
@@ -12,7 +11,6 @@ export default memo(() => {
   return (
     <Section title={t('setting_backup')}>
       <Part />
-      <ArchiveButton />
       {/* <MaxCache /> */}
     </Section>
   )

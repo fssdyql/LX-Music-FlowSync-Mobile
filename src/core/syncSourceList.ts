@@ -1,32 +1,31 @@
 // import { dateFormat } from '@/utils/common'
+import listState from '@/store/list/state'
 import { setListUpdateTime } from '@/utils/data'
 import { overwriteListMusics, setFetchingListStatus } from './list'
 import { getListDetailAll } from '@/core/songlist'
 import { getListDetailAll as getBoardListAll } from '@/core/leaderboard'
 
-const fetchList = async(id: string, source: LX.OnlineSource, sourceListId: string) => {
-  setFetchingListStatus(id, true)
-
-  let promise
-  if (/^board__/.test(sourceListId)) {
-    const id = sourceListId.replace(/^board__/, '')
-    promise = id ? getBoardListAll(id, true) : Promise.reject(new Error('id not defined: ' + sourceListId))
-  } else {
-    promise = getListDetailAll(source, sourceListId, true)
+const fetchList = async(source: LX.OnlineSource, sourceListId: string) => {
+  if (sourceListId.startsWith('board__')) {
+    const board = sourceListId.slice(7)
+    if (!board) throw Error('Missing board ID')
+    return getBoardListAll(board, true)
   }
-  return promise.finally(() => {
-    setFetchingListStatus(id, false)
-  })
+  return getListDetailAll(source, sourceListId, true)
 }
 
-export default async(targetListInfo: LX.List.UserListInfo) => {
-  // console.log(targetListInfo)
-  if (!targetListInfo.source || !targetListInfo.sourceListId) return
-  const list = await fetchList(targetListInfo.id, targetListInfo.source, targetListInfo.sourceListId)
-  // console.log(list)
-  void overwriteListMusics(targetListInfo.id, list)
-  const now = Date.now()
-  void setListUpdateTime(targetListInfo.id, now)
-  // TODO
-  // setUpdateTime(targetListInfo.id, dateFormat(now))
+export default async(target: LX.List.UserListInfo, automatic = false) => {
+  const { id, source, sourceListId } = target
+  if (!source || !sourceListId || listState.fetchingListStatus[id]) return
+  setFetchingListStatus(id, true)
+  try {
+    const songs = await fetchList(source, sourceListId)
+    if (!Array.isArray(songs) || (automatic && !songs.length)) return
+    const current = listState.userList.find(row => row.id === id)
+    if (!current || current.source !== source || current.sourceListId !== sourceListId) return
+    await overwriteListMusics(id, songs)
+    await setListUpdateTime(id, Date.now())
+  } finally {
+    setFetchingListStatus(id, false)
+  }
 }

@@ -1,3 +1,4 @@
+import { firstImage } from '@/fs/catalog/artwork'
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime, sizeFormate } from '../../index'
 import { formatSingerName } from '../utils'
@@ -55,7 +56,7 @@ export default {
       source: 'kg',
       interval: formatPlayTime(rawData.Duration),
       _interval: rawData.Duration,
-      img: null,
+      img: firstImage('kg', 'album', rawData.Image, rawData.AlbumImg, rawData.imgurl, rawData.SizableCover, rawData.Cover, rawData.trans_param?.union_cover) || null,
       lrc: null,
       otherSource: null,
       hash: rawData.FileHash,

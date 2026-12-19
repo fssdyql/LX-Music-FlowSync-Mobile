@@ -120,6 +120,25 @@ const apply = () => {
   refine(metadataFile, "private void updatePlaybackState(ExoPlayback playback) {", "private void fsSyncDuration(ExoPlayback playback) {\n        if (prevMetadata == null || playback == null) return;\n        long durationMs = playback.getDuration();\n        if (durationMs <= 0) return;\n        if (prevMetadata.build().getLong(METADATA_KEY_DURATION) == durationMs) return;\n        prevMetadata.putLong(METADATA_KEY_DURATION, durationMs);\n        session.setMetadata(prevMetadata.build());\n    }\n\n    private void updatePlaybackState(ExoPlayback playback) {\n        fsSyncDuration(playback);")
   refine(metadataFile, "pb.setActions(actions);", "long systemActions = actions;\n        if (playback.getDuration() > 0) systemActions |= PlaybackStateCompat.ACTION_SEEK_TO;\n        pb.setActions(systemActions);")
   // DAV is private progressive media: do not redirect or reuse cached audio across installations.
+  // Keep the initial, queue-less media session paused until the user requests real audio.
+  refine(metadataFile, 'private MediaMetadataCompat.Builder prevMetadata = null;',
+    'private MediaMetadataCompat.Builder prevMetadata = null;\n    private long fsPausedPositionMs = -1;')
+  refine(metadataFile, 'prevMetadata = metadata;', `prevMetadata = metadata;
+        if (!isPlaying && track instanceof com.guichaguri.trackplayer.service.models.NowPlayingMetadata && playback.getCurrentTrack() == null) {
+            double elapsed = ((com.guichaguri.trackplayer.service.models.NowPlayingMetadata) track).elapsedTime;
+            fsPausedPositionMs = Math.max(0L, Math.round(elapsed * 1000d));
+        } else {
+            fsPausedPositionMs = -1;
+        }`)
+  refine(metadataFile, 'pb.setState(playback.getState(), playback.getPosition(), playback.getRate());',
+`if (fsPausedPositionMs >= 0 && playback.getCurrentTrack() == null) {
+            pb.setActions((actions | PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PLAY_PAUSE)
+                & ~(PlaybackStateCompat.ACTION_PAUSE | PlaybackStateCompat.ACTION_SEEK_TO));
+            pb.setState(PlaybackStateCompat.STATE_PAUSED, fsPausedPositionMs, 0f);
+        } else {
+            fsPausedPositionMs = -1;
+            pb.setState(playback.getState(), playback.getPosition(), playback.getRate());
+        }`)
   for (const file of ['FsDav.java', 'FsDavSource.java']) {
     updates.set(path.join(root, 'service', 'player', file), fs.readFileSync(path.join(__dirname, file), 'utf8'))
   }

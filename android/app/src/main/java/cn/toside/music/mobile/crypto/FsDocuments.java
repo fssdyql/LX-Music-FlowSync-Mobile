@@ -35,6 +35,7 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
     super(ctx);
     ctx.addActivityEventListener(new BaseActivityEventListener() {
       @Override public void onActivityResult(Activity activity,int requestCode,int resultCode,Intent data) {
+        if (requestCode == PICK_PATH) { pickedPath(resultCode,data); return; }
         if (requestCode == PICK_TREE) { pickedDirectory(resultCode,data); return; }
         if (requestCode != PICK) return;
         final Request req;
@@ -48,16 +49,183 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
     });
   }
   @Override public String getName() { return "FsDocuments"; }
-  @ReactMethod public synchronized void select(String name, String payload, String password, boolean encrypted, Promise promise) {
+  private static final int PICK_PATH = 0x4655;
+  private static final class PathRequest {
+    final Promise promise;
+    final boolean directory, persist, multiple;
+    PathRequest(Promise promise, boolean directory, boolean persist, boolean multiple) {
+      this.promise = promise;
+      this.directory = directory;
+      this.persist = persist;
+      this.multiple = multiple;
+    }
+  }
+  private PathRequest pathRequest;
+
+  /** LX consumes cached paths for files, and document paths for selected directories. */
+  @ReactMethod public synchronized void choosePath(boolean directory, boolean persist, boolean oem, boolean multiple, Promise promise) {
+    Activity activity = getCurrentActivity();
+    if (activity == null || pending != null || treeRequest != null || pathRequest != null) {
+      promise.reject("E_BUSY", "Picker unavailable");
+      return;
+    }
+    Intent intent = new Intent(directory ? Intent.ACTION_OPEN_DOCUMENT_TREE : Intent.ACTION_OPEN_DOCUMENT);
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    if (directory) {
+      intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+      if (persist) intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+    } else intent.addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+    if (multiple && !directory) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+    pathRequest = new PathRequest(promise, directory, persist, multiple && !directory);
+    try { launchPicker(activity, intent, PICK_PATH, oem); }
+    catch (Exception e) { pathRequest = null; promise.reject("E_PICK", "Picker unavailable"); }
+  }
+
+  private void pickedPath(int result, Intent data) {
+    final PathRequest request;
+    synchronized (this) { request = pathRequest; pathRequest = null; }
+    if (request == null) return;
+    if (request.multiple && result == Activity.RESULT_OK && data != null) {
+      // Read only the selected documents; the import flow consumes the transient grants immediately.
+      worker.execute(() -> {
+        try {
+          java.util.Set<Uri> selected = new java.util.LinkedHashSet<>();
+          android.content.ClipData clip = data.getClipData();
+          if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) selected.add(clip.getItemAt(i).getUri());
+          }
+          if (data.getData() != null) selected.add(data.getData());
+          ContentResolver resolver = getReactApplicationContext().getContentResolver();
+          WritableArray rows = Arguments.createArray();
+          for (Uri uri : selected) {
+            if (uri == null || !"content".equals(uri.getScheme())) continue;
+            String name;
+            try { name = displayName(resolver, uri); }
+            catch (Exception ignored) { name = uri.getLastPathSegment(); }
+            WritableMap item = Arguments.createMap();
+            item.putString("path", uri.toString());
+            item.putString("name", name == null ? "" : name);
+            rows.pushMap(item);
+          }
+          request.promise.resolve(rows);
+        } catch (Exception error) { request.promise.reject("E_DOCUMENT", "Cannot open selection"); }
+      });
+      return;
+    }
+    Uri uri = data == null ? null : data.getData();
+    if (result != Activity.RESULT_OK || uri == null) { request.promise.resolve(null); return; }
+    worker.execute(() -> {
+      File file = null;
+      try {
+        if (!"content".equals(uri.getScheme())) throw new IOException("Not a document");
+        ContentResolver resolver = getReactApplicationContext().getContentResolver();
+        if (request.directory) {
+          Uri root = treeRoot(uri);
+          if (request.persist) {
+            int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            resolver.takePersistableUriPermission(uri, flags);
+          }
+          request.promise.resolve(root.toString());
+          return;
+        }
+        String name = displayName(resolver, uri);
+        int dot = name.lastIndexOf('.');
+        String ext = dot < 0 ? "" : name.substring(dot);
+        if (!ext.matches("[.][A-Za-z0-9]{1,24}")) ext = "";
+        File cache = new File(getReactApplicationContext().getCacheDir(), "tempFile");
+        if (!cache.isDirectory() && !cache.mkdirs()) throw new IOException("Cache unavailable");
+        file = File.createTempFile("pick-", ext, cache);
+        try (InputStream in = resolver.openInputStream(uri); OutputStream out = new FileOutputStream(file)) {
+          if (in == null) throw new IOException("Cannot read file");
+          byte[] buf = new byte[32768];
+          int count;
+          while ((count = in.read(buf)) != -1) out.write(buf, 0, count);
+        }
+        request.promise.resolve(file.getAbsolutePath());
+      } catch (Exception error) {
+        if (file != null) file.delete();
+        request.promise.reject("E_DOCUMENT", "Cannot open selection");
+      }
+    });
+  }
+
+  private static boolean isDocumentsUi(String pkg) {
+    return "com.android.documentsui".equals(pkg) || "com.google.android.documentsui".equals(pkg);
+  }
+
+  private static boolean tryPicker(Activity activity, Intent intent, int code, boolean vendor) {
+    for (android.content.pm.ResolveInfo info : activity.getPackageManager().queryIntentActivities(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)) {
+      android.content.pm.ActivityInfo ai = info.activityInfo;
+      if (ai == null || !ai.exported || !ai.enabled || ai.applicationInfo == null) continue;
+      int flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+      if ((ai.applicationInfo.flags & flags) == 0) continue;
+      String pkg = ai.packageName;
+      if (vendor) {
+        String id = pkg.toLowerCase(java.util.Locale.ROOT);
+        if (isDocumentsUi(pkg) || !(id.contains("filemanager") || id.contains("fileexplorer") || id.contains("myfiles") || id.contains("filebrowser") || id.endsWith(".files") || id.endsWith(".documentsui") || id.endsWith(".documents"))) continue;
+      } else if (!isDocumentsUi(pkg)) continue;
+      try {
+        activity.startActivityForResult(new Intent(intent).setClassName(pkg, ai.name), code);
+        return true;
+      } catch (android.content.ActivityNotFoundException | SecurityException ignored) {}
+    }
+    return false;
+  }
+
+  private static void launchPicker(Activity activity, Intent intent, int code, boolean oem) {
+    if (oem) {
+      if (tryPicker(activity, intent, code, true)) return;
+      if (Intent.ACTION_OPEN_DOCUMENT.equals(intent.getAction()) &&
+          tryPicker(activity, new Intent(intent).setAction(Intent.ACTION_GET_CONTENT), code, true)) return;
+    }
+    if (!tryPicker(activity, intent, code, false)) activity.startActivityForResult(intent, code);
+  }
+
+  // LX returns either a filesystem path or a document URI under a managed folder.
+  private Uri localDocument(String path, String name, boolean writing, String mimeType) throws IOException {
+    if (path.startsWith("content://")) {
+      Uri uri = Uri.parse(path);
+      if (!writing) return uri;
+      if (!android.provider.DocumentsContract.isDocumentUri(getReactApplicationContext(), uri)) uri = treeRoot(uri);
+      Uri target = android.provider.DocumentsContract.createDocument(getReactApplicationContext().getContentResolver(), uri, mimeType, name);
+      if (target == null) throw new IOException("No document");
+      return target;
+    }
+    File file = new File(path);
+    if (!file.isAbsolute()) throw new IOException("Expected local path");
+    if (writing) file = newOutput(file, name);
+    return Uri.fromFile(file);
+  }
+
+  private static File newOutput(File dir, String name) throws IOException {
+    if (!dir.isDirectory() || !name.equals(new File(name).getName())) throw new IOException("Invalid destination");
+    int dot = name.lastIndexOf('.');
+    if (dot < 1) dot = name.length();
+    for (int i = 0; i < 1000; i++) {
+      File dest = new File(dir, i == 0 ? name : name.substring(0,dot) + " (" + i + ")" + name.substring(dot));
+      if (dest.createNewFile()) return dest;
+    }
+    throw new IOException("No available name");
+  }
+
+  @ReactMethod public synchronized void select(String name, String payload, String password, boolean encrypted, boolean oem, String localPath, Promise promise) {
     Activity a = getCurrentActivity();
-    if (pending!=null || treeRequest!=null || a==null) { promise.reject("E_BUSY","Picker unavailable"); return; }
+    if (pending!=null || treeRequest!=null || pathRequest!=null || a==null) { promise.reject("E_BUSY","Picker unavailable"); return; }
     if (encrypted && (password==null || password.length()<8)) { promise.reject("E_PASS","Password required"); return; }
+    if (localPath != null) {
+      Request req = new Request(promise,payload,password,encrypted);
+      worker.execute(() -> {
+        try { process(req,localDocument(localPath,name,payload != null,encrypted ? "application/octet-stream" : "application/json")); }
+        catch (Exception e) { promise.reject("E_DOCUMENT","Cannot open local file"); }
+      });
+      return;
+    }
     Intent pick = new Intent(payload==null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
     pick.addCategory(Intent.CATEGORY_OPENABLE);
     pick.setType(payload==null ? "*/*" : encrypted ? "application/octet-stream" : "application/json");
     if (payload!=null) pick.putExtra(Intent.EXTRA_TITLE,name);
     pending=new Request(promise,payload,password,encrypted);
-    try { a.startActivityForResult(pick,PICK); }
+    try { launchPicker(a,pick,PICK,oem); }
     catch (Exception e) { pending=null; promise.reject("E_PICK","Document picker unavailable"); }
   }
   private static byte[] crypt(byte[] input, String password, boolean write) throws Exception {
@@ -100,7 +268,9 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
         byte[] bytes=data.toByteArray();
         req.promise.resolve(new String(req.encrypted ? crypt(bytes,req.password,false) : bytes,StandardCharsets.UTF_8));
       }
-    } catch(Exception e) { req.promise.reject("E_DOCUMENT","Cannot read or write archive"); }
+     } catch(Exception e) {
+      if (req.payload != null && "file".equals(uri.getScheme()) && uri.getPath() != null) new File(uri.getPath()).delete();
+      req.promise.reject("E_DOCUMENT","Cannot read or write archive"); }
   }
 
   private static final String DIR = "FS Music";
@@ -202,15 +372,16 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
   private Saved legacy(File src,String text,String name,String type) throws IOException {
     File dir=new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),DIR);
     if(!dir.isDirectory() && !dir.mkdirs()) throw new IOException();
-    File out=new File(dir,name);
-    String base=name.substring(0,name.lastIndexOf('.')),ext=name.substring(name.lastIndexOf('.'));
-    for(int i=1;!out.createNewFile();i++) { if(i>10000) throw new IOException(); out=new File(dir,base+" ("+i+")"+ext); }
+    return writeLocal(dir,src,text,name,type);
+  }
+  private Saved writeLocal(File dir,File src,String text,String name,String type) throws IOException {
+    File out=newOutput(dir,name);
     try {
       try(OutputStream dest=new BufferedOutputStream(new FileOutputStream(out))) { stream(src,text,dest); }
       verify(getReactApplicationContext().getContentResolver(),Uri.fromFile(out),text==null ? src.length() : text.getBytes(StandardCharsets.UTF_8).length);
     } catch(IOException e){ out.delete(); throw e; }
     android.media.MediaScannerConnection.scanFile(getReactApplicationContext(),new String[]{out.getAbsolutePath()},new String[]{type},null);
-    return new Saved("Music/"+DIR+"/"+out.getName(),Uri.fromFile(out));
+    return new Saved(out.getAbsolutePath(),Uri.fromFile(out));
   }
   // STREAMINFO describes the encoded audio, even when the platform decoder outputs 16-bit PCM.
   private static void readFlacStreamInfo(File file, WritableMap map) {
@@ -253,17 +424,17 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
   }
   private static final int PICK_TREE = 0x4654;
   private Promise treeRequest;
-  @ReactMethod public synchronized void chooseDownloadTree(String previous, Promise p) {
+  @ReactMethod public synchronized void chooseDownloadTree(String previous, boolean oem, Promise p) {
     Activity a=getCurrentActivity();
-    if(a==null || pending!=null || treeRequest!=null){p.reject("E_BUSY","Picker unavailable");return;}
+    if(a==null || pending!=null || treeRequest!=null || pathRequest!=null){p.reject("E_BUSY","Picker unavailable");return;}
     Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
       Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
     if(Build.VERSION.SDK_INT>=26 && previous!=null && !previous.isEmpty()) {
-      try { i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,treeRoot(Uri.parse(previous))); } catch(Exception ignored) {}
+      try { i.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,folderUri(previous)); } catch(Exception ignored) {}
     }
     treeRequest=p;
-    try { a.startActivityForResult(i,PICK_TREE); }
+    try { launchPicker(a,i,PICK_TREE,oem); }
     catch(Exception error){treeRequest=null;p.reject("E_PICK","Directory chooser unavailable");}
   }
   private static Uri treeRoot(Uri tree) {
@@ -300,7 +471,8 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
   }
   private Saved writeTree(Uri tree,File audio,String lyrics,String name,String type) throws IOException {
     ContentResolver cr=getReactApplicationContext().getContentResolver();
-    Uri uri=android.provider.DocumentsContract.createDocument(cr,treeRoot(tree),type,name);
+    Uri parent=android.provider.DocumentsContract.isDocumentUri(getReactApplicationContext(),tree) ? tree : treeRoot(tree);
+    Uri uri=android.provider.DocumentsContract.createDocument(cr,parent,type,name);
     if(uri==null)throw new IOException("Create failed");
     boolean success=false;
     try {
@@ -309,18 +481,35 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
       String actual=displayName(cr,uri);
       if(lyrics!=null && !actual.toLowerCase(java.util.Locale.ROOT).endsWith(".lrc"))throw new IOException("Wrong lyric extension");
       success=true;
-      return new Saved(displayName(cr,treeRoot(tree))+"/"+actual,uri);
+      return new Saved(displayName(cr,parent)+"/"+actual,uri);
     }finally{if(!success)try{android.provider.DocumentsContract.deleteDocument(cr,uri);}catch(Exception ignored){}}
   }
+  private Uri folderUri(String value) throws IOException {
+    if (!value.startsWith("/")) {
+      Uri uri=Uri.parse(value);
+      return android.provider.DocumentsContract.isDocumentUri(getReactApplicationContext(),uri) ? uri : treeRoot(uri);
+    }
+    String path=new File(value).getCanonicalPath();
+    String primary=Environment.getExternalStorageDirectory().getCanonicalPath();
+    String id;
+    if (path.equals(primary)) id="primary:";
+    else if (path.startsWith(primary+"/")) id="primary:"+path.substring(primary.length()+1);
+    else if (path.startsWith("/storage/")) {
+      String[] parts=path.substring(9).split("/",2);
+      id=parts[0]+":"+(parts.length==2 ? parts[1] : "");
+    } else throw new IOException("Unavailable directory");
+    return android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents",id);
+  }
+
   @ReactMethod public void openDownloadFolder(String treeValue,String path,Promise p) {
     Activity a=getCurrentActivity();
     if(a==null){p.reject("E_VIEW","Activity unavailable");return;}
     try {
       boolean custom=treeValue!=null && !treeValue.isEmpty();
       String directory=path!=null && (path.startsWith("Download/") || path.contains("/Download/")) ? Environment.DIRECTORY_DOWNLOADS : Environment.DIRECTORY_MUSIC;
-      Uri root=custom ? treeRoot(Uri.parse(treeValue)) : android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents","primary:"+directory+"/"+DIR);
+      Uri root=custom ? folderUri(treeValue) : android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents","primary:"+directory+"/"+DIR);
       Intent view=new Intent(Intent.ACTION_VIEW).setDataAndType(root,android.provider.DocumentsContract.Document.MIME_TYPE_DIR);
-      if(custom)view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      if(custom && !treeValue.startsWith("/"))view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
       try {a.startActivity(view);p.resolve(true);return;}catch(android.content.ActivityNotFoundException | SecurityException ignored){}
       if(Build.VERSION.SDK_INT>=26){
         Intent browse=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
@@ -339,8 +528,9 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
         if(stem.isEmpty()) stem="FS Music";
         if(stem.length()>64) stem=stem.substring(0,64);
         String filename=stem+"."+ext;
-        Uri tree=destination==null || destination.isEmpty() ? null : Uri.parse(destination);
-        Saved audio=tree!=null ? writeTree(tree,file,null,filename,mime(ext)) : Build.VERSION.SDK_INT>=29 ? insert(file,null,filename,mime(ext),false) : legacy(file,null,filename,mime(ext));
+        File local=destination!=null && destination.startsWith("/") ? new File(destination) : null;
+        Uri tree=local!=null || destination==null || destination.isEmpty() ? null : Uri.parse(destination);
+        Saved audio=local!=null ? writeLocal(local,file,null,filename,mime(ext)) : tree!=null ? writeTree(tree,file,null,filename,mime(ext)) : Build.VERSION.SDK_INT>=29 ? insert(file,null,filename,mime(ext),false) : legacy(file,null,filename,mime(ext));
         WritableMap result=Arguments.createMap();
         result.putString("audio",audio.path);
         result.putString("uri",audio.uri.toString());
@@ -348,12 +538,12 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
         if(lyrics!=null && !lyrics.isEmpty()) {
           String side=audio.path.substring(audio.path.lastIndexOf('/')+1,audio.path.lastIndexOf('.'))+".lrc";
           try {
-            Saved target=tree==null ? null : writeTree(tree,null,lyrics,side,"application/x-lrc");
-            if(tree==null) {
+            Saved target=local!=null ? writeLocal(local,null,lyrics,side,"application/x-lrc") : tree==null ? null : writeTree(tree,null,lyrics,side,"application/x-lrc");
+            if(local==null && tree==null) {
               // Prefer a real .lrc beside the audio where the storage policy permits it.
               try { target=legacy(null,lyrics,side,"application/x-lrc"); } catch(Exception ignored) {}
             }
-            if(tree==null && target==null && Build.VERSION.SDK_INT>=29){
+            if(local==null && tree==null && target==null && Build.VERSION.SDK_INT>=29){
               try { target=insert(null,lyrics,side,"application/x-lrc",false); }
               catch(Exception refused) { target=insert(null,lyrics,side,"application/x-lrc",true); }
             }

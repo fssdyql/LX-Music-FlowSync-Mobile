@@ -1,66 +1,71 @@
-import { BorderRadius } from '@/theme'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, ScrollView, TextInput, View } from 'react-native'
+import Dialog, { type DialogType } from '@/components/common/Dialog'
+import Button from '@/components/common/Button'
+import SettingButton from '@/screens/Home/Views/Setting/components/Button'
+import { useFilePicker, type FileTarget } from './useFilePicker'
 import { exitApp } from '@/core/common'
-import React, { useEffect, useState, type ReactNode } from 'react'
-import { Alert, Modal, TextInput, TouchableOpacity, View } from 'react-native'
 import Text from '@/components/common/Text'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { backup, readArchive, restore } from './backup'
 import { shield } from './accounts'
 
-export const Action = ({ label, onPress, disabled = false }: { label: string, onPress: () => void, disabled?: boolean }) => {
-  const theme = useTheme()
-  return <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={onPress} style={{ opacity: disabled ? 0.45 : 1, paddingVertical: 11, paddingHorizontal: 10 }}>
-    <Text size={14} color={theme['c-primary-font']}>{label}</Text>
-  </TouchableOpacity>
-}
-export const Row = ({ children }: { children: ReactNode }) => <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>{children}</View>
-export const Panel = ({ title, close, children }: { title: string, close: () => void, children: ReactNode }) => {
-  const theme = useTheme()
-  const t = useI18n()
-  return <Modal visible transparent animationType="fade" onRequestClose={close}>
-    <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.35)' }}>
-      <View style={{ width: '92%', maxWidth: 600, maxHeight: '88%', borderRadius: BorderRadius.normal, padding: 15, backgroundColor: theme['c-content-background'] }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text size={18} color={theme['c-primary']}>{title}</Text><Action label={t('fs_close')} onPress={close} />
-        </View>
-        {children}
-      </View>
-    </View>
-  </Modal>
-}
-function BackupPanel({ close }: { close: () => void }) {
+export function BackupPanel({ close, restoreOnly = false }: { close: (restored: boolean) => void, restoreOnly?: boolean }) {
   const t = useI18n()
   const theme = useTheme()
+  const dialog = useRef<DialogType>(null)
+  const restored = useRef(false)
+  const { choose, picker } = useFilePicker()
+  useEffect(() => { dialog.current?.setVisible(true) }, [])
   const [pass, setPass] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => { shield(true); return () => { shield(false) } }, [])
-  const run = async (read: boolean) => {
+  const run = async(read: boolean, { oem, localPath }: FileTarget) => {
     if (busy || pass.length < 8) return
     setBusy(true)
     try {
       if (read) {
-        const data = await readArchive(pass)
+        const data = await readArchive(pass, oem, localPath)
         if (!data) return
         const consent = await new Promise<boolean>(resolve => Alert.alert(t('fs_restore'), t('fs_overwrite'), [{ text: t('fs_cancel'), onPress: () => resolve(false) }, { text: t('fs_confirm'), onPress: () => resolve(true) }], { cancelable: false }))
         if (!consent) return
         await restore(data)
-      } else if (!(await backup(pass))) return
+        restored.current = true
+      } else if (!(await backup(pass, oem, localPath))) return
       if (read) {
         Alert.alert(t('fs_restore'), t('fs_restart'), [{ text: t('fs_exit_after_restore'), onPress: () => exitApp('Restore completed') }], { cancelable: false })
       } else Alert.alert(t('fs_done'))
       setPass('')
-      close()
+      dialog.current?.setVisible(false)
     } catch { Alert.alert(t('fs_failed')) } finally { setBusy(false) }
   }
-  return <Panel title={t('fs_archive')} close={() => { if (!busy) close() }}>
-    <Text size={13}>{t('fs_security')}</Text>
-    <TextInput secureTextEntry autoCorrect={false} autoCapitalize="none" autoComplete="off" value={pass} editable={!busy} onChangeText={setPass} placeholder={t('fs_pass')} placeholderTextColor={theme['c-350']} style={{ color: theme['c-primary-font'], borderBottomWidth: 1, borderColor: theme['c-primary'], padding: 10 }} />
-    <Row>{[false, true].map(read => <Action key={String(read)} disabled={busy || pass.length < 8} label={read ? t('fs_restore') : t('fs_backup')} onPress={() => { void run(read) }} />)}</Row>
-  </Panel>
+  const pick = (read: boolean) => {
+    choose({ title: t(read ? 'fs_restore' : 'fs_backup'), dirOnly: !read, filter: read ? ['fsmb'] : undefined }, target => { void run(read, target) })
+  }
+  return <Dialog ref={dialog} bgHide={false} keyHide={!busy} closeBtn={!busy} onHide={() => close(restored.current)}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ padding: 15 }}>
+      <Text size={16} style={{ textAlign: 'center', marginBottom: 15 }}>{t(restoreOnly ? 'fs_restore' : 'fs_archive')}</Text>
+      <Text size={13} color={theme['c-font-label']}>{t('fs_security')}</Text>
+      <TextInput secureTextEntry autoCorrect={false} autoCapitalize="none" autoComplete="off" value={pass} editable={!busy}
+        onChangeText={setPass} placeholder={t('fs_pass')} placeholderTextColor={theme['c-350']}
+        style={{ marginTop: 12, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 4, color: theme['c-font'], backgroundColor: theme['c-primary-input-background'] }} />
+    </ScrollView>
+    <View style={{ flexDirection: 'row', paddingLeft: 15, paddingBottom: 15 }}>
+      {(['close', 'fs_backup', 'fs_restore'] as const).filter(label => !restoreOnly || label !== 'fs_backup').map(label => {
+        const disabled = busy || (label !== 'close' && pass.length < 8)
+        return <Button key={label} disabled={disabled} onPress={() => { if (label === 'close') dialog.current?.setVisible(false); else pick(label === 'fs_restore') }}
+          style={{ flex: 1, marginRight: 15, paddingVertical: 10, alignItems: 'center', borderRadius: 4, opacity: disabled ? 0.5 : 1, backgroundColor: theme['c-button-background'] }}>
+          <Text size={14} color={theme['c-button-font']}>{t(label)}</Text>
+        </Button>
+      })}
+    </View>
+    {picker}
+  </Dialog>
 }
+
 export function ArchiveButton() {
   const [open, setOpen] = useState(false)
   const t = useI18n()
-  return <><Action label={t('fs_backup')} onPress={() => setOpen(true)} />{open && <BackupPanel close={() => setOpen(false)} />}</>
+  return <><SettingButton onPress={() => setOpen(true)}>{t('fs_backup')}</SettingButton>{open && <BackupPanel close={() => setOpen(false)} />}</>
 }

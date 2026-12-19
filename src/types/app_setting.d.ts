@@ -73,7 +73,7 @@ declare global {
       /**
        * 使用系统文件选择器
        */
-      'common.useSystemFileSelector': boolean
+      'common.useSystemFileSelector': boolean | 'oem'
 
       /**
        * 总是保留状态栏高度

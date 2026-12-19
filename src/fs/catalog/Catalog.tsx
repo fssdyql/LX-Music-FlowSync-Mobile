@@ -7,13 +7,13 @@ import { useSettingValue } from '@/store/setting/hook'
 import { pop } from '@/navigation/utils'
 import { scaleSizeH, scaleSizeW } from '@/utils/pixelRatio'
 import { HEADER_HEIGHT } from '@/config/constant'
-import { createStyle } from '@/utils/tools'
+import { createStyle, toast } from '@/utils/tools'
 import PageContent from '@/components/PageContent'
 import Text from '@/components/common/Text'
 import { Icon } from '@/components/common/Icon'
 import PlayerBar from '@/components/player/PlayerBar'
 import type { MusicListType } from '@/screens/Home/Views/Search/MusicList'
-import { getDetail, searchCatalog, fromSong } from './query'
+import { getDetail, searchCatalog, fromSong, getCatalogImage, albumArtists } from './query'
 import { openLibrary } from '../LibraryRoute'
 import { SongRows } from './SongRows'
 
@@ -36,11 +36,20 @@ function usePlatform() {
 }
 function Cover({ entity, big = false }: { entity: Entity, big?: boolean }) {
   const c = useTheme()
-  const [failed, setFailed] = useState(false)
+  const [url, setUrl] = useState(entity.img || '')
+  const [failed, setFailed] = useState('')
+  const attempted = useRef(new Set<string>())
+  useEffect(() => { attempted.current.clear(); setUrl(entity.img || ''); setFailed('') }, [entity])
+  useEffect(() => {
+    if (url || (entity.source !== 'kg' && entity.source !== 'kw')) return
+    let current = true
+    void getCatalogImage(entity, failed).then(image => { if (current && image && !attempted.current.has(image)) setUrl(image) })
+    return () => { current = false }
+  }, [entity, failed, url])
   const size = scaleSizeW(big ? 76 : 46)
   const round = entity.type === 'artist'
   return <View style={{ width: size, height: size, overflow: 'hidden', borderRadius: round ? size / 2 : 3, backgroundColor: c['c-button-background'], alignItems: 'center', justifyContent: 'center' }}>
-    {entity.img && !failed ? <Image source={{ uri: entity.img }} onError={() => setFailed(true)} style={StyleSheet.absoluteFillObject} resizeMode="cover" /> : <Icon name={round ? 'music_time' : 'album'} color={c['c-350']} size={big ? 28 : 21} />}
+    {url ? <Image source={{ uri: url }} key={url} onError={() => { attempted.current.add(url); setFailed(url); setUrl('') }} style={StyleSheet.absoluteFillObject} resizeMode="cover" /> : <Icon name={round ? 'music_time' : 'album'} color={c['c-350']} size={big ? 28 : 21} />}
   </View>
 }
 function EntityRow({ row, parent }: { row: Entity, parent?: string }) {
@@ -101,6 +110,17 @@ export function CatalogDetail({ initial, componentId }: { initial: Entity[], com
   const [albums, setAlbums] = useState(false)
   const entity = initial.length === 1 ? initial[0] : undefined
   const artist = entity?.type === 'artist'
+  const [opening, setOpening] = useState(false)
+  const showArtist = async() => {
+    if (!entity || artist || opening) return
+    setOpening(true)
+    try {
+      let entries: Entity[] = albumArtists(entity)
+      if (!entries.length) entries = albumArtists(entity, await getDetail(entity, 'song', 1))
+      if (entries.length) open(entries, componentId)
+      else toast(t('fs_artist_missing'))
+    } catch { toast(t('fs_artist_missing')) } finally { setOpening(false) }
+  }
   return <PageContent>
     <View style={[styles.fill, { paddingTop: inset }]}>
       <View style={styles.header}>
@@ -117,9 +137,9 @@ export function CatalogDetail({ initial, componentId }: { initial: Entity[], com
           </View>
         </View>
         <View style={[styles.tabs, { borderBottomColor: theme['c-border-background'] }]}>
-          {(artist ? [t('fs_artist_songs'), t('fs_artist_albums')] : [t('fs_album_tracks')]).map((title, i) => {
+          {(artist ? [t('fs_artist_songs'), t('fs_artist_albums')] : [t('fs_album_tracks'), t('fs_show_artist')]).map((title, i) => {
             const active = i === Number(albums)
-            return <TouchableOpacity key={title} onPress={() => setAlbums(i === 1)} style={[styles.tab, { borderBottomColor: active ? theme['c-primary'] : 'transparent' }]}>
+            return <TouchableOpacity key={title} disabled={!artist && i === 1 && opening} onPress={() => { if (!artist && i === 1) void showArtist(); else setAlbums(i === 1) }} style={[styles.tab, { borderBottomColor: active ? theme['c-primary'] : 'transparent' }]}>
               <Text size={14} color={active ? theme['c-primary-font'] : theme['c-font']}>{title}</Text>
             </TouchableOpacity>
           })}

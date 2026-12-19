@@ -1,3 +1,4 @@
+import { firstImage } from '@/fs/catalog/artwork'
 // import '../../polyfill/array.find'
 
 import { httpFetch } from '../../request'
@@ -89,7 +90,7 @@ export default {
         interval: Number.isNaN(interval) ? 0 : formatPlayTime(interval),
         albumName: info.ALBUM ? decodeName(info.ALBUM) : '',
         lrc: null,
-        img: null,
+        img: firstImage('kw', 'album', info.web_albumpic_short, info.albumpic, info.ALBUMPIC, info.albumpic_short, info.PIC, info.pic) || null,
         otherSource: null,
         types,
         _types,

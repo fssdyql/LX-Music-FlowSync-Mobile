@@ -145,7 +145,25 @@ export const updateMetaData = async(musicInfo: LX.Player.MusicInfo, isPlay: bool
 export const initTrackInfo = async(musicInfo: LX.Player.PlayMusic, mInfo: LX.Player.MusicInfo) => {
   if (typeof NativeModules?.TrackPlayerModule?.fsReplaceTrack === 'function') {
     // A restored but paused song has no native resource yet. Seek when the URL is ready.
+    // A paused cold start has no player queue. Publish the saved item directly to MediaSession.
     global.lx.playerTrackId = ''
+    const restored = formatMusicInfo(musicInfo)
+    if (playerState.playMusicInfo.musicInfo?.id !== restored.id) return
+    ++metadataEpoch
+    const progress = playerState.progress
+    const current = mInfo.id === restored.id ? mInfo : undefined
+    const pic = current?.pic || restored.pic
+    state.isPlaying = false
+    state.prevDuration = progress.maxPlayTime || 0
+    await TrackPlayer.updateNowPlayingMetadata({
+      title: current?.name || restored.name || '',
+      artist: current?.singer || restored.singer || '',
+      album: current?.album || restored.album || '',
+      artwork: settingState.setting['player.isShowNotificationImage'] && pic && httpRxp.test(pic) ? pic : undefined,
+      duration: state.prevDuration,
+      elapsedTime: progress.nowPlayTime || 0,
+      lyric: getCurrentFullLyric(restored.id) || '',
+    }, false)
     return
   }
   const tracks = buildTracks(musicInfo)
@@ -233,6 +251,7 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
     album: data.album || '',
     artwork: settings['player.isShowNotificationImage'] ? data.pic || undefined : undefined,
     duration: state.prevDuration,
+    elapsedTime: playerState.progress.nowPlayTime || 0,
     lyric: getCurrentFullLyric(id) || '',
   }, state.isPlaying)
 }

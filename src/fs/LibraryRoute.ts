@@ -3,7 +3,7 @@ import common from '@/store/common/state'
 import themeState from '@/store/theme/state'
 import { getStatusBarStyle } from '@/navigation/utils'
 
-export type Page = 'history' | 'downloads' | 'order' | 'options' | 'effects' | 'catalog'
+export type Page = 'history' | 'downloads' | 'options' | 'effects' | 'catalog'
 export const LIBRARY = 'fs.Library'
 export const openLibrary = (page: Page, selected?: string, from?: string, catalog?: import('./catalog/Catalog').Entity[]) => {
   const parent = from || common.componentIds.home

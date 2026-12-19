@@ -1,3 +1,7 @@
+import { httpFetch } from '@/utils/request'
+import kwPic from '@/utils/musicSdk/kw/pic'
+import kgPic from '@/utils/musicSdk/kg/pic'
+import { firstImage, cachedImage } from './artwork'
 import kwAlbum from '@/utils/musicSdk/kw/album'
 import kgAlbum from '@/utils/musicSdk/kg/album'
 import mgAlbum from '@/utils/musicSdk/mg/album'
@@ -11,7 +15,7 @@ import wy from '@/utils/musicSdk/wy/musicSearch'
 import mg from '@/utils/musicSdk/mg/musicSearch'
 import { eapiRequest } from '@/utils/musicSdk/wy/utils/index'
 import { sameName, sameArtist, artistsOf, stableId, songHint } from './catalogIdentity'
-import { toNewMusicInfo } from '@/utils'
+import { decodeName, toNewMusicInfo } from '@/utils'
 const sdk = { kw, kg, tx, wy, mg }
 const convert = row => {
   if (row?.meta && row.id) return row
@@ -33,13 +37,53 @@ const bundle = (source, type, rows) => {
     for (const option of options) {
       if (!option.name) continue
       const key = option.id || option.name + (type === 'album' ? ':' + song.singer : '')
-      if (!map.has(key)) map.set(key, { id: option.id || '', name: option.name, type, source, author: type === 'album' ? song.singer : '', img: song.meta.picUrl, songs: [] })
+      if (!map.has(key)) map.set(key, { id: option.id || '', name: option.name, type, source, author: type === 'album' ? song.singer : '', img: '', songs: [] })
+      const entity = map.get(key)
+      if (!entity.img) entity.img = type === 'artist'
+        ? firstImage(source, type, option.img, song.meta.artistPic, source !== 'kw' && source !== 'kg' ? song.meta.picUrl : '')
+        : firstImage(source, type, song.meta.picUrl)
       map.get(key).songs.push(song)
     }
   }
   return [...map.values()]
 }
+// Album and artist searches use their own images. Older provider responses may only have songs.
+export function providerEntities(source, type, raw) {
+  const album = type === 'album'
+  const rows = source === 'kw'
+    ? (album ? raw?.albumlist : raw?.artistlist) ?? raw?.abslist
+    : Array.isArray(raw?.data) ? raw.data : raw?.data?.info ?? raw?.data?.lists
+  if (!Array.isArray(rows)) return []
+  const clean = text => typeof text === 'string' ? (source === 'kw' ? decodeName(text) : text).replace(/<[^>]*>/g, '').trim() : ''
+  const items = []
+  for (const row of rows.flat()) {
+    if (!row) continue
+    const title = album ? row.albumname ?? row.albumName ?? row.album_name ?? row.ALBUM ?? row.album : row.singername ?? row.singerName ?? row.singer_name ?? row.ARTIST ?? row.artistname ?? row.artistName ?? row.artist
+    const name = clean(title) || clean(row.name ?? row.title ?? row.NAME)
+    if (!name) continue
+    const id = stableId(album ? row.albumid ?? row.albumId ?? row.ALBUMID ?? row.album_id : row.artistid ?? row.singerid ?? row.singerId ?? row.ARTISTID ?? row.artistId) || stableId(row.id)
+    const artists = album ? artistsOf(row, row.author || row.artistname || row.artist_name || '').map(a => ({ ...a, name: clean(a.name) })) : []
+    const author = artists.map(artist => artist.name).join('、')
+    const img = firstImage(source, type, row.hts_img, row.hts_PICPATH, row.imgItems?.[0]?.img, row.albumImgs?.[0]?.img, row.picUrl, row.imgurl, row.artwork, row.avatar, row.cover, row.img, row.pic, row.PICPATH, row.art_pic, row.sizable_cover, row.web_artistpic_short, row.web_albumpic_short)
+    items.push({ source, type, id, name, author, artists, img, count: Number(row.songcount || row.songnum || row.song_count) || 0 })
+  }
+  return items
+}
+
+async function providerSearch(source, type, name, page) {
+  const q = encodeURIComponent(name)
+  const endpoint = source === 'kw'
+    ? 'https://search.kuwo.cn/r.s?client=kt&encoding=utf8&rformat=json&all=' + q + '&ft=' + type + '&pn=' + (page - 1) + '&rn=30'
+    : 'https://mobiles.kugou.com/api/v3/search/' + (type === 'artist' ? 'singer' : 'album') + '?format=json&keyword=' + q + '&page=' + page + '&pagesize=30'
+  const { body } = await httpFetch(endpoint).promise
+  return providerEntities(source, type, typeof body === 'string' ? JSON.parse(body) : body)
+}
+
 async function query(source, type, keyword, page) {
+  if (source === 'kw' || source === 'kg') {
+    const items = await providerSearch(source, type, keyword, page).catch(() => [])
+    if (items.length) return items
+  }
   if (source === 'wy') {
     try {
       const { body } = await eapiRequest('/api/cloudsearch/pc', { s: keyword, type: type === 'album' ? 10 : 100, limit: 30, offset: (page - 1) * 30, total: true }).promise
@@ -59,9 +103,9 @@ export async function searchCatalog(source, type, keyword, page = 1) {
 export function fromSong(song, type) {
   const source = sdk[song.source] ? song.source : 'all'
   const hint = songHint(song)
-  if (type === 'album') return [{ source, name: song.meta.albumName || '', author: song.singer, id: hint.albumId, type }]
+  if (type === 'album') return [{ source, name: song.meta.albumName || '', author: song.singer, id: hint.albumId, type, img: firstImage(source, type, song.meta.picUrl), artists: hint.artists, artworkSong: song }]
   const names = hint.artists?.length ? hint.artists : String(song.singer).split(/[、&/]/).map(name => ({ name: name.trim() }))
-  return names.filter(x => x.name).map(x => ({ source, type, name: x.name, id: stableId(x.id), author: '' }))
+  return names.filter(x => x.name).map(x => ({ source, type, name: x.name, id: stableId(x.id), author: '', img: firstImage(source, type, x.img, song.meta?.artistPic), artworkSong: song }))
 }
 export async function getDetail(item, mode, page = 1) {
   const { source, type, name } = item
@@ -82,7 +126,7 @@ export async function getDetail(item, mode, page = 1) {
       }
       const data = result?.list
       if (Array.isArray(data) && (data.length || page > 1)) {
-        if (mode === 'album') return data.map(row => ({ source, type: 'album', id: stableId(row.id), name: row.info?.name || row.name, author: row.info?.author || name, img: row.info?.img || row.img, count: row.count }))
+        if (mode === 'album') return data.map(row => ({ source, type: 'album', id: stableId(row.id || row.album_id), name: row.info?.name || row.name, author: row.info?.author || name, img: firstImage(source, 'album', row.info?.img, row.img), count: row.count }))
         return data.map(convert).filter(Boolean)
       }
     } catch {}
@@ -111,4 +155,64 @@ export async function getDetail(item, mode, page = 1) {
   }
   const songs = [...tracks.values()]
   return mode === 'album' ? sources.flatMap(s => bundle(s, 'album', songs.filter(song => song.source === s))) : songs
+}
+
+export function albumArtists(item, songs = []) {
+  const entries = new Map()
+  const add = artist => {
+    const name = String(artist.name || '').trim()
+    if (!name) return
+    const key = name.toLowerCase()
+    const id = stableId(artist.id)
+    if (!entries.has(key) || id) entries.set(key, { type: 'artist', source: item.source, name, id, img: artist.img || '' })
+  }
+  const known = item.artists?.length ? item.artists : artistsOf({}, item.author)
+  known.forEach(add)
+  for (const song of [...(item.songs || []), ...songs]) {
+    for (const artist of songHint(song).artists) {
+      if (!known.length || known.some(other => sameArtist(other.name, artist.name))) add(artist)
+    }
+  }
+  return [...entries.values()]
+}
+
+const lookupPortrait = async ({ source, name, id }) => {
+  if (source === 'kg' && /^\d+$/.test(id || '')) {
+    const data = await kgArtist.getSingerInfo(id).catch(() => null)
+    const image = firstImage(source, 'artist', data?.info?.img)
+    if (image) return image
+  }
+  if (!name) return ''
+  const rows = await providerSearch(source, 'artist', name, 1)
+  const match = rows.find(row => id && row.id === String(id)) || rows.find(row => sameArtist(name, row.name))
+  return match?.img || ''
+}
+
+export async function getCatalogImage(item, rejected = '') {
+  const { source, type, id, name } = item
+  const key = [source, type, id || name, id ? '' : item.author || '', rejected].join(':')
+  return cachedImage(key, async () => {
+    const song = item.artworkSong || item.songs?.[0]
+    const unique = (...fields) => fields.map(value => firstImage(source, type, value)).find(url => url && url !== rejected) || ''
+    if (type === 'artist' && (source === 'kw' || source === 'kg')) {
+      const portrait = await lookupPortrait(item).catch(() => '')
+      if (portrait && portrait !== rejected) return portrait
+    }
+    if (type === 'album' && id && (source === 'kw' || source === 'kg')) {
+      const album = await (source === 'kw' ? kwAlbum.getAlbumListDetail(id, 1) : kgAlbum.getAlbumInfo(id)).catch(() => null)
+      const cover = unique(album?.info?.img, album?.image)
+      if (cover) return cover
+    }
+    if (type === 'album' && name && (source === 'kw' || source === 'kg')) {
+      const rows = await providerSearch(source, type, name, 1).catch(() => [])
+      const match = rows.find(row => id && row.id === String(id)) || rows.find(row => sameName(name, row.name) && (!item.author || !row.author || sameArtist(row.author, item.author)))
+      const cover = unique(match?.img)
+      if (cover) return cover
+    }
+    const fallback = unique(song?.meta?.picUrl)
+    if (fallback) return fallback
+    if (source === 'kw' && song?.meta?.songId) return unique(await kwPic.getPic({ songmid: song.meta.songId }))
+    if (source === 'kg' && song?.meta?.hash) return unique(await kgPic.getPic({ ...song.meta, name: song.name, singer: song.singer, songmid: String(song.meta.songId || '') }))
+    return ''
+  })
 }
