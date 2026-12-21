@@ -2,7 +2,7 @@ import { accountRevision, getAccountUrl } from '@/fs/accounts'
 import { toOldMusicInfo } from '@/utils'
 import settingState from '@/store/setting/state'
 import { pluginProviders, resolveMfTrack, sourceVersion } from './runtime'
-import { qualitySteps, resolveProviders, validateUrl } from './strategy'
+import { isExtendedDownload, qualitySteps, resolveProviders, supportsExtendedDownload, validateUrl } from './strategy'
 
 export const requestMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, exactOnly = false) => {
   // A MusicFree search result can only be resolved by its originating plugin.
@@ -29,8 +29,19 @@ export const requestMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, qualit
     if (active()) return { url, type: quality }
   } catch {}
   if (!exactOnly && levels.length > 1) providers.unshift({ id: 'account', qualities: levels.slice(1), getUrl: getAccount })
-  const result = await resolveProviders(providers, quality, mode, active, exactOnly)
-  return { url: result.url, type: result.quality }
+  try {
+    const result = await resolveProviders(providers, quality, mode, active, exactOnly)
+    return { url: result.url, type: result.quality }
+  } catch (error) {
+    if (!exactOnly || !active() || !isExtendedDownload(musicInfo.source, quality)) throw error
+    // Only after declared providers fail, try the same tier on older lossless LX sources.
+    // Never promote the script's published list or change normal playback negotiation.
+    const compatible = providers.filter(provider => !provider.qualities.includes(quality) && supportsExtendedDownload(provider.qualities))
+      .map(provider => ({ ...provider, qualities: [quality] }))
+    if (!compatible.length) throw error
+    const result = await resolveProviders(compatible, quality, mode, active, true)
+    return { url: result.url, type: result.quality }
+  }
 }
 
 // Keep signed links in memory only. The key distinguishes selection, mode,

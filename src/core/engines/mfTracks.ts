@@ -18,6 +18,22 @@ export const mfQualities = (song: Record<string, unknown>): LX.Quality[] => {
 }
 
 const textField = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? String(v) : ''
+const tierSize = (song: Record<string, unknown>, type: LX.Quality) => {
+  const qualities = song.qualities ?? song.qualitys
+  const key = tiers.find(([, tier]) => tier === type)?.[0]
+  if (!key || !qualities || typeof qualities !== 'object') return null
+  const records = qualities as Record<string, unknown>
+  const entry: unknown = Array.isArray(qualities)
+    ? qualities.find(item => {
+      const tier: unknown = item?.type ?? item?.quality
+      return tier === key || tier === type
+    })
+    : records[key] ?? records[type]
+  if (!entry || typeof entry !== 'object') return null
+  const info = entry as Record<string, unknown>
+  const size = textField(info.size ?? info.fileSize)
+  return size && size.length <= 32 ? size : null
+}
 export function mapMfTrack(row: Record<string, unknown>, plugin: string, platform: string, source: string): LX.Music.MusicInfoOnline | null {
   const id = textField(row.id)
   const title = textField(row.title || row.name)
@@ -28,11 +44,21 @@ export function mapMfTrack(row: Record<string, unknown>, plugin: string, platfor
   const interval = seconds ? String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0') : null
   // Keep plugin identity independent of LX IDs, including when two plugins use the same media ID.
   const identity: MfTrack = { pluginId: plugin, platform, song: row }
-  const qualitys = mfQualities(row).map(type => ({ type, size: null, hash: textField(row.hash) || id }))
+  const qualitys = mfQualities(row).map(type => ({ type, size: tierSize(row, type), hash: textField(row.hash) || id }))
   const base = {
-    id: 'mf:' + plugin + ':' + id, name: title, singer, interval,
-    meta: { songId: id, albumName: textField(album?.name || album?.title || row.album), albumId: textField(album?.id || row.albumId),
-      picUrl: textField(row.artwork || row.picUrl) || null, qualitys, _qualitys: Object.fromEntries(qualitys.map(q => [q.type, q])), mf: identity },
+    id: 'mf:' + plugin + ':' + id,
+    name: title,
+    singer,
+    interval,
+    meta: {
+      songId: id,
+      albumName: textField(album?.name || album?.title || row.album),
+      albumId: textField(album?.id || row.albumId),
+      picUrl: textField(row.artwork || row.picUrl) || null,
+      qualitys,
+      _qualitys: Object.fromEntries(qualitys.map(q => [q.type, q])),
+      mf: identity,
+    },
   }
   switch (source) {
     case 'kg': return { ...base, source, meta: { ...base.meta, hash: textField(row.hash) || id } }

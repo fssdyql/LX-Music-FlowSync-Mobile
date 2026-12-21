@@ -1,4 +1,5 @@
 import { firstImage } from '@/fs/catalog/artwork'
+import { kwQualities } from './qualities'
 // import '../../polyfill/array.find'
 
 import { httpFetch } from '../../request'
@@ -7,9 +8,6 @@ import { formatPlayTime, decodeName } from '../../index'
 import { formatSinger } from './util'
 
 export default {
-  regExps: {
-    mInfo: /level:(\w+),bitrate:(\d+),format:(\w+),size:([\w.]+)/,
-  },
   limit: 30,
   total: 0,
   page: 0,
@@ -34,47 +32,8 @@ export default {
       let songId = info.MUSICRID.replace('MUSIC_', '')
       // const format = (info.FORMATS || info.formats).split('|')
 
-      if (!info.N_MINFO) {
-        console.log('N_MINFO is undefined')
-        return null
-      }
 
-      const types = []
-      const _types = {}
-
-      let infoArr = info.N_MINFO.split(';')
-      for (let info of infoArr) {
-        info = info.match(this.regExps.mInfo)
-        if (info) {
-          switch (info[2]) {
-            case '4000':
-              types.push({ type: 'flac24bit', size: info[4] })
-              _types.flac24bit = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '2000':
-              types.push({ type: 'flac', size: info[4] })
-              _types.flac = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '320':
-              types.push({ type: '320k', size: info[4] })
-              _types['320k'] = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '128':
-              types.push({ type: '128k', size: info[4] })
-              _types['128k'] = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-          }
-        }
-      }
-      types.reverse()
+      const { types, _types } = kwQualities(info.N_MINFO)
 
       let interval = parseInt(info.DURATION)
 

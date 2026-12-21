@@ -1,4 +1,5 @@
 import { httpFetch } from '../../request'
+import { kwQualities } from './qualities'
 import { formatPlayTime, decodeName } from '../../index'
 import { formatSinger, objStr2JSON } from './util'
 import album from './album'
@@ -23,7 +24,6 @@ export default {
     },
   ],
   regExps: {
-    mInfo: /level:(\w+),bitrate:(\d+),format:(\w+),size:([\w.]+)/,
     // http://www.kuwo.cn/playlist_detail/2886046289
     // https://m.kuwo.cn/h5app/playlist/2736267853?t=qqfriend
     listDetailLink: /^.+\/playlist(?:_detail)?\/(\d+)(?:\?.*|&.*$|#.*$|$)/,
@@ -231,38 +231,7 @@ export default {
 
   filterBDListDetail(rawList) {
     return rawList.map(item => {
-      let types = []
-      let _types = {}
-      for (let info of item.audios) {
-        info.size = info.size?.toLocaleUpperCase()
-        switch (info.bitrate) {
-          case '4000':
-            types.push({ type: 'flac24bit', size: info.size })
-            _types.flac24bit = {
-              size: info.size,
-            }
-            break
-          case '2000':
-            types.push({ type: 'flac', size: info.size })
-            _types.flac = {
-              size: info.size,
-            }
-            break
-          case '320':
-            types.push({ type: '320k', size: info.size })
-            _types['320k'] = {
-              size: info.size,
-            }
-            break
-          case '128':
-            types.push({ type: '128k', size: info.size })
-            _types['128k'] = {
-              size: info.size,
-            }
-            break
-        }
-      }
-      types.reverse()
+      const { types, _types } = kwQualities(item.audios)
 
       return {
         singer: item.artists.map(s => s.name).join('、'),
@@ -397,41 +366,7 @@ export default {
   filterListDetail(rawData) {
     // console.log(rawData)
     return rawData.map(item => {
-      let infoArr = item.N_MINFO.split(';')
-      let types = []
-      let _types = {}
-      for (let info of infoArr) {
-        info = info.match(this.regExps.mInfo)
-        if (info) {
-          switch (info[2]) {
-            case '4000':
-              types.push({ type: 'flac24bit', size: info[4] })
-              _types.flac24bit = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '2000':
-              types.push({ type: 'flac', size: info[4] })
-              _types.flac = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '320':
-              types.push({ type: '320k', size: info[4] })
-              _types['320k'] = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-            case '128':
-              types.push({ type: '128k', size: info[4] })
-              _types['128k'] = {
-                size: info[4].toLocaleUpperCase(),
-              }
-              break
-          }
-        }
-      }
-      types.reverse()
+      const { types, _types } = kwQualities(item.N_MINFO)
 
       return {
         singer: formatSinger(decodeName(item.artist)),

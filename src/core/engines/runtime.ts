@@ -50,6 +50,7 @@ export const pluginProviders = (source: LX.OnlineSource, musicInfo: unknown): Pr
     getUrl: async type => {
       const result = await send(item.runtimeId, { source, action: 'musicUrl', info: { type, musicInfo } })
       if (!sessions.includes(item)) throw new Error('Source changed')
+      if (result.data.type && result.data.type !== type) throw new Error('Unexpected quality')
       return result.data.url
     },
   }))

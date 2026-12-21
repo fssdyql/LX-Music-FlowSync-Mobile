@@ -1,5 +1,13 @@
 /** Same order as the desktop quality selector, highest first. */
 export const qualityOrder: LX.Quality[] = ['master', 'atmos_plus', 'atmos', 'hires', 'flac24bit', 'flac', '320k', '128k']
+// Some LX scripts advertise an older quality list but forward the requested tier unchanged.
+export function isExtendedDownload(source: LX.OnlineSource, quality: LX.Quality) {
+  return (source === 'tx' || source === 'kw') && ['atmos', 'atmos_plus', 'master'].includes(quality)
+}
+
+export const supportsExtendedDownload = (qualities: readonly LX.Quality[]) =>
+  qualities.some(tier => ['flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'].includes(tier))
+
 export const qualitySteps = (requested: LX.Quality): LX.Quality[] => {
   const start = qualityOrder.indexOf(requested)
   if (start >= 0) return qualityOrder.slice(start)

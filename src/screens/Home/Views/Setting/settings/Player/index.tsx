@@ -1,9 +1,9 @@
 import { useSettingValue } from '@/store/setting/hook'
 import { updateSetting } from '@/core/common'
 import CheckBoxItem from '../../components/CheckBoxItem'
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { View } from 'react-native'
-import { openLibrary } from '@/fs/LibraryRoute'
+import { DownloadPreferences } from '@/fs/DownloadPanels'
 import SubTitle from '../../components/SubTitle'
 import Button from '../../components/Button'
 
@@ -26,6 +26,7 @@ import { useI18n } from '@/lang'
 
 export default memo(() => {
   const t = useI18n()
+  const [preferences, showPreferences] = useState(false)
   const karaoke = useSettingValue('player.showKaraoke')
 
   return (
@@ -47,8 +48,9 @@ export default memo(() => {
       <MaxCache />
       <PlayHighQuality />
       <SubTitle title={t('fs_dl_options')}>
-        <View style={{ flexDirection: 'row' }}><Button onPress={() => openLibrary('options')}>{t('fs_dl_open_setup')}</Button></View>
+        <View style={{ flexDirection: 'row' }}><Button onPress={() => { showPreferences(true) }}>{t('fs_dl_open_setup')}</Button></View>
       </SubTitle>
+      {preferences && <DownloadPreferences onClose={() => { showPreferences(false) }} />}
     </Section>
   )
 })

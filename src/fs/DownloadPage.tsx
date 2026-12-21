@@ -9,7 +9,7 @@ import { playSavedFile } from '@/core/player/player'
 import { toast } from '@/utils/tools'
 import { toSavedTrack } from './savedTrack'
 import { cancel, currentFolder, retryFailed, initDownloads, remove, retry, snapshot, subscribe } from './downloadQueue'
-import { openLibrary } from './LibraryRoute'
+import { DownloadPreferences } from './DownloadPanels'
 
 const labels = { waiting: 'fs_dl_waiting', active: 'fs_dl_active', publishing: 'fs_dl_publishing', done: 'fs_dl_done', failed: 'fs_dl_failed', partial: 'fs_dl_partial', stopped: 'fs_dl_stopped' } as const
 const category = (s: string) => s === 'done' || s === 'partial' ? 2 : s === 'stopped' || s === 'failed' ? 3 : 1
@@ -17,6 +17,7 @@ const size = (bytes: number) => bytes > 0 ? (bytes / 1048576).toFixed(1) + ' MB'
 export default function DownloadPage({ componentId }: { componentId: string }) {
   const t = useI18n()
   const theme = useTheme()
+  const [preferences, showPreferences] = useState(false)
   const tierLabel = (tier?: string) => {
     switch (tier) {
       case 'master': return t('fs_source_quality_master')
@@ -52,7 +53,8 @@ export default function DownloadPage({ componentId }: { componentId: string }) {
   }
   const counts = [rows.length, 0, 0, 0]
   for (const row of rows) counts[category(row.state)]++
-  return <PageFrame componentId={componentId} title={t('fs_downloads')} tools={<GlyphButton name="setting" label={t('fs_dl_options')} onPress={() => openLibrary('options', undefined, componentId)} />}>
+  return <PageFrame componentId={componentId} title={t('fs_downloads')} tools={<GlyphButton name="setting" label={t('fs_dl_options')} onPress={() => { showPreferences(true) }} />}>
+    {preferences && <DownloadPreferences onClose={() => { showPreferences(false) }} />}
     <View style={{ marginHorizontal: 14 }}>
       <Choice items={[t('fs_all'), t('fs_progress'), t('fs_finished'), t('fs_problem')].map((s, i) => s + (counts[i] ? ' ' + counts[i] : ''))} value={filter} onChange={setFilter} />
       {input && <SearchBox text={query} set={search} />}

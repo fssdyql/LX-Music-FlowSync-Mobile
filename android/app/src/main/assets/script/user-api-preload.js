@@ -232,12 +232,14 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
             break
           case 'musicUrl': {
             const url = typeof response === 'string' ? response.trim() : typeof response?.url === 'string' ? response.url.trim() : ''
+            const reported = response?.quality ?? response?.type
+            const tier = typeof reported === 'string' ? reported.toLowerCase() : ''
             if (url.length > 32768 || !/^https?:\/\/[^\s/]+(?:[/?#][^\s]*)?$/i.test(url)) throw new Error('Invalid media URL')
             result = {
               source: data.source,
               action: data.action,
               data: {
-                type: data.info.type,
+                type: supportQualitys[data.source]?.includes(tier) ? tier : data.info.type,
                 url,
               },
             }

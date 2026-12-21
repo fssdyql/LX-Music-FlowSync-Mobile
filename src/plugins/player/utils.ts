@@ -123,7 +123,9 @@ export const setStop = async(transition = false) => {
   if (transition && !isEmpty(stoppingId)) await fadeBeforeStop().catch(() => {})
   // Seeking to the terminal item here would emit a second, automatic next-track command.
   if (global.lx.playerTrackId) return
-  await TrackPlayer.stop()
+  // Keep the current session alive while the next URL is being resolved.
+  if (transition) await TrackPlayer.pause()
+  else await TrackPlayer.stop()
 }
 export const setLoop = async(loop: boolean) => TrackPlayer.setRepeatMode(loop ? RepeatMode.Off : RepeatMode.Track)
 

@@ -7,7 +7,7 @@ import { downloadFile, temporaryDirectoryPath, stopDownload, unlink } from '@/ut
 import { writeDownloadCover } from './downloadCover'
 import { writeLyric } from '@/utils/localMediaMetadata'
 import { getMusicUrl, getLyricInfo } from '@/core/music'
-import { qualityOrder } from '@/core/engines/strategy'
+import { isExtendedDownload, qualityOrder } from '@/core/engines/strategy'
 import { makeLyrics } from './downloadLyrics'
 
 export interface DownloadFolder { uri: string, name: string }
@@ -18,6 +18,7 @@ export interface DownloadOptions {
   embed: boolean
   embedCover: boolean
   translation: boolean
+  roma: boolean
   awlrc: boolean
   artistFirst: boolean
   allowFallback: boolean
@@ -45,7 +46,7 @@ const native = NativeModules.FsDocuments as {
 const queueKey = 'fs.download.queue.1'
 const optionsKey = 'fs.download.options.1'
 const listeners = new Set<() => void>()
-const defaults: DownloadOptions = { quality: '320k', embed: true, embedCover: false, sidecar: true, translation: true, awlrc: true, artistFirst: true, allowFallback: false }
+const defaults: DownloadOptions = { quality: '320k', embed: true, embedCover: false, sidecar: true, translation: true, roma: true, awlrc: true, artistFirst: true, allowFallback: false }
 let options = defaults
 let queue: Task[] = []
 let ready: Promise<void> | undefined
@@ -67,14 +68,18 @@ function emit(persist = true) {
   }
 }
 export async function initDownloads() {
-  if (!ready) ready = Promise.all([getData<Task[]>(queueKey), getData<DownloadOptions>(optionsKey)]).then(([list, prefs]) => {
-    if (prefs && qualityOrder.includes(prefs.quality)) options = { ...defaults, ...prefs }
-    queue = (Array.isArray(list) ? list : []).filter(row => row?.id && row.song?.id && row.options).map(row => {
-      if (['waiting', 'publishing', 'active'].includes(row.state)) row.state = 'stopped'
-      return row
+  if (!ready) {
+    ready = Promise.all([getData<Task[]>(queueKey), getData<DownloadOptions>(optionsKey)]).then(([list, prefs]) => {
+      if (prefs && qualityOrder.includes(prefs.quality)) {
+        options = { ...defaults, ...prefs, roma: prefs.roma ?? prefs.awlrc ?? defaults.roma }
+      }
+      queue = (Array.isArray(list) ? list : []).filter(row => row?.id && row.song?.id && row.options).map(row => {
+        if (['waiting', 'publishing', 'active'].includes(row.state)) row.state = 'stopped'
+        return row
+      })
+      emit(false)
     })
-    emit(false)
-  })
+  }
   await ready
   return options
 }
@@ -87,7 +92,7 @@ export async function saveOptions(value: DownloadOptions) {
   emit(false)
 }
 export const currentFolder = () => options.folder
-export const chooseFolder = async(folder: DownloadFolder | undefined, oem: boolean) => native.chooseDownloadTree(folder?.uri || '', oem)
+export const chooseFolder = async(folder: DownloadFolder | undefined, oem: boolean) => native.chooseDownloadTree(folder?.uri ?? '', oem)
 async function canWrite(folder?: DownloadFolder) {
   if (folder?.uri) return true
   if (Platform.OS !== 'android') return false
@@ -112,7 +117,7 @@ export async function enqueueMany(songs: readonly LX.Music.MusicInfoOnline[], va
   return 'fs_dl_queued' as const
 }
 
-export const enqueue = (song: LX.Music.MusicInfoOnline, value: DownloadOptions) => enqueueMany([song], value)
+export const enqueue = async(song: LX.Music.MusicInfoOnline, value: DownloadOptions) => enqueueMany([song], value)
 
 export function cancel(id: string) {
   const task = queue.find(q => q.id === id)
@@ -162,10 +167,13 @@ async function drain(): Promise<void> {
   const { song, options: opts } = item
   try {
     // A lower tier can win the playback race. Strict downloads must not enter it.
-    const exact = opts.allowFallback ? null : await requestMusicUrl(song, opts.quality, true).catch((err: unknown) => {
+    const tryExact = !opts.allowFallback || (!song.meta.mf && isExtendedDownload(song.source, opts.quality))
+    const exact = tryExact ? await requestMusicUrl(song, opts.quality, true).catch((err: unknown) => {
+      if (opts.allowFallback) return null
       if (!stopped()) item.reason = 'fs_quality_missing'
       throw err
-    })
+    }) : null
+    if (stopped()) return
     const url = exact?.url ?? await getMusicUrl({ musicInfo: song, quality: opts.quality, isRefresh: true })
     if (stopped()) return
     if (!/^https?:\/\//i.test(url)) throw Error('Invalid download URL')
@@ -182,7 +190,7 @@ async function drain(): Promise<void> {
     const davId = davInstance(song.meta?.mf, url)
     let response: { statusCode: number, bytesWritten: number }
     if (davId) {
-      const subscription = DeviceEventEmitter.addListener('fsDavProgress', event => {
+      const subscription = DeviceEventEmitter.addListener('fsDavProgress', (event: { job: string, bytesWritten: number, contentLength: number }) => {
         if (event.job === item.id) onProgress(event)
       })
       cancelDav = () => NativeModules.UserApiModule.davCancel(davId, 'download:' + item.id)
@@ -216,7 +224,8 @@ async function drain(): Promise<void> {
     if (opts.sidecar || opts.embed) {
       try {
         const info = await getLyricInfo({ musicInfo: song })
-        lyrics = makeLyrics(info.rawlrcInfo || info, opts.translation, opts.awlrc)
+        const raw = info.rawlrcInfo ?? info
+        lyrics = makeLyrics({ ...raw, rlyric: raw.rlyric ?? info.rlyric }, opts.translation, opts.awlrc, opts.roma)
       } catch {}
       if (!lyrics) { partial = true; item.reason = 'fs_dl_no_lyrics' }
     }
@@ -234,7 +243,7 @@ async function drain(): Promise<void> {
         item.reason ??= 'fs_cover_failed'
       }
     }
-    const saved = await native.publishAudio(path, name, sidecar && lyrics ? lyrics : null, opts.folder?.uri || '')
+    const saved = await native.publishAudio(path, name, sidecar && lyrics ? lyrics : null, opts.folder?.uri ?? '')
     Object.assign(item, saved)
     if (sidecar && lyrics && !saved.lyric) { partial = true; item.reason = 'fs_no_side' }
     item.state = partial || (opts.sidecar && !saved.lyric) ? 'partial' : 'done'
@@ -248,7 +257,7 @@ async function drain(): Promise<void> {
   } finally {
     job = null
     await unlink(path).catch(() => {})
-    active = null
+    if (active === item) active = null
     emit()
     void drain()
   }

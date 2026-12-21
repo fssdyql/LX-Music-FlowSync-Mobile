@@ -1,151 +1,232 @@
-import { useFilePicker, type FileTarget } from './useFilePicker'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { Alert, ScrollView, View } from 'react-native'
+import { Alert, ScrollView, TouchableOpacity, View } from 'react-native'
 import Dialog, { type DialogType } from '@/components/common/Dialog'
 import CheckBox from '@/components/common/CheckBox'
+import Text from '@/components/common/Text'
 import Button from '@/screens/Home/Views/Setting/components/Button'
-import SubTitle from '@/screens/Home/Views/Setting/components/SubTitle'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
-import { pop } from '@/navigation/utils'
-import { toast } from '@/utils/tools'
-import Text from '@/components/common/Text'
+import { createStyle, toast } from '@/utils/tools'
 import { requestMusicUrl } from '@/core/engines/resolve'
 import { subscribeSessions } from '@/core/engines/runtime'
+import { isExtendedDownload, qualityOrder, supportsExtendedDownload } from '@/core/engines/strategy'
 import { probeDownloadQualities } from './downloadQualities'
-import { qualityOrder } from '@/core/engines/strategy'
+import { createSizeLookup, listedSize, type DownloadSizes } from './downloadSizes'
 import { chooseFolder, type DownloadOptions, initDownloads, saveOptions, enqueueMany } from './downloadQueue'
-import { PageFrame } from './Elements'
-import { openLibrary } from './LibraryRoute'
+import { useFilePicker, type FileTarget } from './useFilePicker'
+import SettingsDialogActions from './SettingsDialogActions'
 
 export interface DownloadHandle { show: (song?: LX.Music.MusicInfo | readonly LX.Music.MusicInfo[]) => void }
 type Song = LX.Music.MusicInfoOnline
-function Form({ songs, isBatch, close }: { songs?: Song[], isBatch?: boolean, close: () => void }) {
-  const song = !isBatch && songs?.length === 1 ? songs[0] : undefined
+interface CloseProps { onClose: () => void }
+const ascending = [...qualityOrder].reverse()
+
+function useQualityLabels() {
+  const t = useI18n()
+  const labels: Partial<Record<LX.Quality, string>> = {
+    '128k': '128K',
+    '320k': '320K',
+    flac: 'FLAC',
+    flac24bit: 'FLAC 24-bit',
+    hires: 'Hi-Res',
+    master: t('fs_source_quality_master'),
+    atmos: t('fs_source_quality_atmos'),
+    atmos_plus: t('fs_source_quality_atmos_plus'),
+  }
+  return (tier: LX.Quality) => labels[tier] ?? tier.toUpperCase()
+}
+
+function QualityList({ tiers, selected, select, song, sizes, disabled, unavailable = [] }: {
+  tiers: LX.Quality[]
+  selected?: LX.Quality
+  select: (tier: LX.Quality) => void
+  song?: Song
+  sizes?: DownloadSizes
+  disabled: boolean
+  unavailable?: LX.Quality[]
+}) {
+  const label = useQualityLabels()
+  const t = useI18n()
+  return <>{ascending.filter(tier => tiers.includes(tier) || unavailable.includes(tier)).map(tier => {
+    const missing = unavailable.includes(tier)
+    const measured = sizes?.[tier]
+    const fallback = measured === null ? t('fs_dl_size_unknown') : measured ?? '…'
+    const size = song && (listedSize(song, tier) ?? (missing ? undefined : fallback))
+    return <View key={tier} style={styles.row}>
+      <CheckBox compact need size={0.94} disabled={disabled || missing} check={tier === selected} onChange={() => { select(tier) }}
+        label={label(tier) + (size ? ' (' + size + ')' : '') + (missing ? ' · ' + t('fs_dl_unconfirmed') : '')} />
+    </View>
+  })}</>
+}
+
+function useDownloadOptions() {
+  const dialog = useRef<DialogType>(null)
+  const [options, setOptions] = useState<DownloadOptions>()
+  const [busy, setBusy] = useState(false)
+  const close = () => { dialog.current?.setVisible(false) }
+  useEffect(() => {
+    let live = true
+    dialog.current?.setVisible(true)
+    void initDownloads().then(value => { if (live) setOptions({ ...value }) }).catch(() => {
+      if (live) { close(); Alert.alert(global.i18n.t('fs_failed')) }
+    })
+    return () => { live = false }
+  }, [])
+  const update = (patch: Partial<DownloadOptions>) => { setOptions(prev => prev && ({ ...prev, ...patch })) }
+  return { dialog, options, update, busy, setBusy, close }
+}
+
+function StartDownload({ songs, onClose }: CloseProps & { songs: Song[] }) {
+  const t = useI18n()
+  const theme = useTheme()
+  const { dialog, options, busy, setBusy, close } = useDownloadOptions()
+  const song = songs.length === 1 ? songs[0] : undefined
   const [tiers, setTiers] = useState<LX.Quality[]>(song ? [] : qualityOrder)
   const [checking, setChecking] = useState(!!song)
+  const [sizes, setSizes] = useState<DownloadSizes>({})
   const [revision, reload] = useState(0)
+  const [choice, choose] = useState<LX.Quality>()
   useEffect(() => {
     if (!song) return
     let live = true
     setTiers([])
+    setSizes({})
     setChecking(true)
-    const unsubscribe = subscribeSessions(() => { live = false; reload(n => n + 1) })
-    void probeDownloadQualities(song, requestMusicUrl, () => live, setTiers).finally(() => { if (live) setChecking(false) })
-    return () => { live = false; unsubscribe() }
+    const sizeLookup = createSizeLookup(song, (tier, size) => {
+      if (live) setSizes(prev => ({ ...prev, [tier]: size }))
+    })
+    const unsubscribe = subscribeSessions(() => { live = false; sizeLookup.cancel(); reload(n => n + 1) })
+    void probeDownloadQualities(song, requestMusicUrl, () => live, setTiers, (tier, url) => {
+      void sizeLookup.lookup(tier, url)
+    }).finally(() => { if (live) setChecking(false) })
+    return () => { live = false; sizeLookup.cancel(); unsubscribe() }
   }, [song, revision])
-  const t = useI18n()
-  const c = useTheme()
-  const [value, change] = useState<DownloadOptions>()
-  const [busy, setBusy] = useState(false)
-  const fail = () => Alert.alert(t('fs_failed'))
-  useEffect(() => {
-    let live = true
-    void initDownloads().then(v => { if (live) change({ ...v }) }).catch(fail)
-    return () => { live = false }
-  }, [])
-  const { choose, picker } = useFilePicker()
-  if (!value) return null
-  const opts = tiers.length && !tiers.includes(value.quality) ? { ...value, quality: tiers[0] } : value
-  const pickFolder = async({ oem, localPath }: FileTarget) => {
-    if (busy) return
-    setBusy(true)
-    try {
-      const folder = localPath ? { uri: localPath, name: localPath } : await chooseFolder(opts.folder, oem)
-      if (folder) change({ ...opts, folder })
-    } catch { Alert.alert(t('fs_dl_permission')) } finally { setBusy(false) }
-  }
-  const labels: Partial<Record<LX.Quality, string>> = {
-    '128k': t('fs_dl_128'), '320k': t('fs_dl_320'), flac: t('fs_dl_flac'), flac24bit: 'FLAC 24-bit', hires: 'Hi-Res',
-    master: t('fs_source_quality_master'), atmos: t('fs_source_quality_atmos'), atmos_plus: t('fs_source_quality_atmos_plus'),
-  }
+  const wanted = choice ?? options?.quality
+  const selected = wanted && tiers.includes(wanted) ? wanted : checking || choice ? undefined : tiers[0]
+  const advertised = song ? global.lx.qualityList?.[song.source] ?? [] : []
+  const unavailable = song && !song.meta.mf && !checking ? ascending.filter(tier =>
+    isExtendedDownload(song.source, tier) && !tiers.includes(tier) &&
+    (song.meta._qualitys?.[tier] != null || song.meta.qualitys?.some(q => q.type === tier) || supportsExtendedDownload(advertised))) : []
   const save = async() => {
-    if (busy || !tiers.includes(opts.quality)) return
+    if (!options || !selected || busy) return
     setBusy(true)
     try {
-      if (songs) {
-        const key = await enqueueMany(songs, opts)
-        toast(t(key))
-        if (key !== 'fs_dl_queued') return
-      } else {
-        await saveOptions(opts)
-        toast(t('fs_dl_saved_settings'))
-      }
-      close()
-    } catch { fail() } finally { setBusy(false) }
+      const key = await enqueueMany(songs, { ...options, quality: selected })
+      toast(t(key))
+      if (key === 'fs_dl_queued') close()
+    } catch { Alert.alert(t('fs_failed')) } finally { setBusy(false) }
   }
-  const update = (patch: Partial<DownloadOptions>) => change(prev => prev && ({ ...prev, ...patch }))
-  const flag = (key: 'embedCover' | 'embed' | 'sidecar' | 'translation' | 'awlrc' | 'allowFallback', label: string) => (
-    <CheckBox check={opts[key]} disabled={busy} label={label} marginBottom={8} onChange={flag => update({ [key]: flag })} />
-  )
-  return <>
-    <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingTop: 14, paddingRight: 14 }} keyboardShouldPersistTaps="handled">
-      <SubTitle title={t('fs_dl_quality')}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-          {tiers.map(tier => <View key={tier} style={{ minWidth: 125, width: '50%', paddingRight: 4 }}>
-            <CheckBox need check={opts.quality === tier} onChange={() => update({ quality: tier })} marginBottom={9} label={labels[tier] || tier.toUpperCase()} />
-          </View>)}
-        </View>
-        {checking && <Text size={12} color={c['c-font-label']}>{t('fs_mf_checking')}</Text>}
-        {!checking && !tiers.length && <View><Text>{t('fs_mf_unavailable')}</Text>
-          <Button onPress={() => reload(n => n + 1)}>{t('fs_mf_retry')}</Button></View>}
-        {flag('allowFallback', t('fs_convert'))}
-        <Text color={c['c-font-label']} size={12}>{t(opts.allowFallback ? 'fs_dl_size' : 'fs_dl_strict_note')}</Text>
-      </SubTitle>
-      <SubTitle title={t('fs_dl_name_order')}>
-        <CheckBox check={opts.artistFirst} need label={t('fs_dl_rename')} marginBottom={8} onChange={() => update({ artistFirst: true })} />
-        <CheckBox check={!opts.artistFirst} need label={t('fs_dl_name_title')} onChange={() => update({ artistFirst: false })} />
-      </SubTitle>
-      <SubTitle title={t('fs_dl_format')}>
-        {flag('sidecar', t('fs_save_lyric'))}
-        {flag('embed', t('fs_tag_lyric'))}
-        {flag('embedCover', t('fs_embed_cover'))}
-        {(opts.sidecar || opts.embed) && <>
-          {flag('translation', t('fs_translation'))}
-          {flag('awlrc', t('fs_awlrc'))}
-        </>}
-      </SubTitle>
-      <SubTitle title={t('fs_dl_dir')}>
-        <Text selectable size={13} color={c['c-font-label']}>{opts.folder?.name || 'Music / FS Music'}</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginVertical: 8 }}>
-          <Button disabled={busy} onPress={() => choose({ title: t('fs_choose_folder'), dirOnly: true }, target => { void pickFolder(target) })}>{t('fs_choose_folder')}</Button>
-          {!!opts.folder && <Button disabled={busy} onPress={() => update({ folder: undefined })}>{t('fs_restore_folder')}</Button>}
-        </View>
-        {opts.sidecar && !opts.folder && <Text size={12} color={c['c-font-label']}>{t('fs_dl_lrc_loc')}</Text>}
-      </SubTitle>
-    </ScrollView>
-    {picker}
-    <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingVertical: 12, paddingLeft: 10 }}>
-      <Button onPress={close} disabled={busy}>{t('fs_cancel')}</Button>
-      <Button onPress={() => { void save() }} disabled={busy || !tiers.length}>{t(songs ? 'fs_dl_confirm' : 'fs_confirm')}</Button>
+  return <Dialog ref={dialog} title={t('fs_dl_confirm')} onHide={onClose} keyHide={!busy} bgHide={!busy} closeBtn={!busy}>
+    <View style={styles.startContent}>
+      <Text size={14} style={styles.title} numberOfLines={1}>{song ? song.name + (song.singer ? ' · ' + song.singer : '') : t('fs_download') + ' × ' + songs.length}</Text>
+      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+        <QualityList tiers={tiers} song={song} sizes={sizes} selected={selected} select={choose} unavailable={unavailable} disabled={busy || !options} />
+        {checking && <Text size={12} color={theme['c-font-label']}>{t('fs_mf_checking')}</Text>}
+        {!checking && (!tiers.length || unavailable.length > 0) && <View style={styles.retry}>
+          {!tiers.length && <Text size={13}>{t('fs_mf_unavailable')}</Text>}
+          <TouchableOpacity disabled={busy} accessibilityRole="button" onPress={() => { reload(n => n + 1) }} style={styles.retryButton}>
+            <Text size={13} color={theme['c-primary-font']}>{t('fs_mf_retry')}</Text>
+          </TouchableOpacity>
+        </View>}
+      </ScrollView>
     </View>
-  </>
+    <SettingsDialogActions cancel={{ label: t('fs_cancel'), onPress: close, disabled: busy }}
+      confirm={{ label: t('fs_confirm'), onPress: () => { void save() }, disabled: busy || !options || !selected }} />
+  </Dialog>
 }
 
-export function DownloadPreferences({ componentId }: { componentId: string }) {
+export function DownloadPreferences({ onClose }: CloseProps) {
   const t = useI18n()
-  return <PageFrame componentId={componentId} title={t('fs_dl_options')}><Form close={() => { void pop(componentId) }} /></PageFrame>
+  const theme = useTheme()
+  const label = useQualityLabels()
+  const { dialog, options, update, busy, setBusy, close } = useDownloadOptions()
+  const [expanded, expand] = useState(false)
+  const { choose, picker } = useFilePicker()
+  const save = async() => {
+    if (busy || !options) return
+    setBusy(true)
+    try {
+      await saveOptions(options)
+      toast(t('fs_dl_saved_settings'))
+      close()
+    } catch { Alert.alert(t('fs_failed')) } finally { setBusy(false) }
+  }
+  const pickFolder = async({ oem, localPath }: FileTarget) => {
+    if (!options || busy) return
+    setBusy(true)
+    try {
+      const folder = localPath ? { uri: localPath, name: localPath } : await chooseFolder(options.folder, oem)
+      if (folder) update({ folder })
+    } catch { Alert.alert(t('fs_dl_permission')) } finally { setBusy(false) }
+  }
+  const heading = (title: string) => <Text size={14} style={styles.heading} color={theme['c-font-label']}>{title}</Text>
+  const flag = (key: 'embedCover' | 'embed' | 'sidecar' | 'translation' | 'roma' | 'awlrc' | 'allowFallback', title: string) => options && (
+    <CheckBox compact size={0.94} check={options[key]} disabled={busy} label={title} marginBottom={6} onChange={value => { update({ [key]: value }) }} />
+  )
+  return <Dialog ref={dialog} onHide={onClose} title={t('fs_dl_options')} bgHide={false} keyHide={!busy} closeBtn={!busy}>
+    <View style={styles.content}>
+      {options && <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+        <TouchableOpacity disabled={busy} accessibilityRole="button" accessibilityState={{ expanded }} style={styles.qualityHeader} onPress={() => { expand(!expanded) }}>
+          <Text size={14}>{t('fs_dl_quality')}</Text>
+          <Text size={14} color={theme['c-font-label']}>{label(options.quality)} {expanded ? '▴' : '▾'}</Text>
+        </TouchableOpacity>
+        {expanded && <QualityList tiers={qualityOrder} selected={options.quality} disabled={busy} select={quality => { update({ quality }); expand(false) }} />}
+        {flag('allowFallback', t('fs_convert'))}
+        <Text color={theme['c-font-label']} size={12}>{t(options.allowFallback ? 'fs_dl_size' : 'fs_dl_strict_note')}</Text>
+        {heading(t('fs_dl_name_order'))}
+        <CheckBox compact size={0.94} need check={options.artistFirst} disabled={busy} label={t('fs_dl_rename')} marginBottom={6} onChange={() => { update({ artistFirst: true }) }} />
+        <CheckBox compact size={0.94} need check={!options.artistFirst} disabled={busy} label={t('fs_dl_name_title')} onChange={() => { update({ artistFirst: false }) }} />
+        {heading(t('fs_dl_format'))}
+        {flag('sidecar', t('fs_save_lyric'))}
+        {flag('embed', t('fs_tag_lyric'))}
+        {(options.sidecar || options.embed) && <View style={styles.indent}>
+          {flag('translation', t('fs_translation'))}
+          {flag('roma', t('fs_dl_roma'))}
+          {flag('awlrc', t('fs_awlrc'))}
+        </View>}
+        {flag('embedCover', t('fs_embed_cover'))}
+        {heading(t('fs_dl_dir'))}
+        <Text selectable size={13}>{options.folder?.name ?? 'Music / FS Music'}</Text>
+        <View style={styles.tools}>
+          <Button disabled={busy} onPress={() => { choose({ title: t('fs_choose_folder'), dirOnly: true }, target => { void pickFolder(target) }) }}>{t('fs_choose_folder')}</Button>
+          {!!options.folder && <Button disabled={busy} onPress={() => { update({ folder: undefined }) }}>{t('fs_restore_folder')}</Button>}
+        </View>
+        {options.sidecar && !options.folder && <Text size={12} color={theme['c-font-label']}>{t('fs_dl_lrc_loc')}</Text>}
+      </ScrollView>}
+    </View>
+    {picker}
+    <SettingsDialogActions cancel={{ label: t('fs_cancel'), onPress: close, disabled: busy }}
+      confirm={{ label: t('fs_save_button'), onPress: () => { void save() }, disabled: busy || !options }} />
+  </Dialog>
 }
 
 export const DownloadDialog = forwardRef<DownloadHandle>((_, ref) => {
-  const [selection, select] = useState<{ songs: Song[], isBatch: boolean }>()
-  const songs = selection?.songs
-  const dialog = useRef<DialogType>(null)
+  const [songs, select] = useState<Song[]>()
   const t = useI18n()
-  useImperativeHandle(ref, () => ({ show(info) {
-    if (!info) { openLibrary('options'); return }
-    const all: readonly LX.Music.MusicInfo[] = Array.isArray(info) ? info : [info as LX.Music.MusicInfo]
-    const online = all.filter((s): s is Song => s.source !== 'local')
-    if (online.length) select({ songs: online, isBatch: Array.isArray(info) })
-    else toast(t('fs_mf_unavailable'))
-  } }), [t])
-  useEffect(() => { if (songs) dialog.current?.setVisible(true) }, [songs])
+  useImperativeHandle(ref, () => ({
+    show(info) {
+      if (!info) { select([]); return }
+      const all: readonly LX.Music.MusicInfo[] = Array.isArray(info) ? info : [info as LX.Music.MusicInfo]
+      const online = all.filter((s): s is Song => s.source !== 'local')
+      if (online.length) select(online)
+      else toast(t('fs_mf_unavailable'))
+    },
+  }), [t])
   if (!songs) return null
-  const song = songs[0]
-  return <Dialog ref={dialog} height="78%" title={t('fs_dl_confirm')} onHide={() => select(undefined)}>
-    <View style={{ flex: 1, minWidth: '90%' }}>
-      <Text size={16} numberOfLines={1} style={{ paddingHorizontal: 15, paddingTop: 14 }}>{songs.length > 1 ? t('fs_download') + ' × ' + songs.length : song.name + (song.singer ? ' · ' + song.singer : '')}</Text>
-      <Form key={song.id + ':' + songs.length + ':' + selection?.isBatch} songs={songs} isBatch={selection?.isBatch} close={() => dialog.current?.setVisible(false)} />
-    </View>
-  </Dialog>
+  const onClose = () => { select(undefined) }
+  return songs.length ? <StartDownload key={songs[0].id + ':' + songs.length} songs={songs} onClose={onClose} /> : <DownloadPreferences onClose={onClose} />
+})
+
+const styles = createStyle({
+  startContent: { flexShrink: 1, width: 274, maxWidth: '100%', paddingTop: 9, paddingHorizontal: 15 },
+  content: { flexShrink: 1, minWidth: '85%', paddingTop: 12, paddingHorizontal: 15 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  title: { marginBottom: 5 },
+  row: { paddingVertical: 1 },
+  retry: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' },
+  retryButton: { paddingVertical: 5, paddingRight: 10 },
+  heading: { marginTop: 12, marginBottom: 7 },
+  indent: { paddingLeft: 20 },
+  qualityHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', paddingBottom: 10 },
+  tools: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', paddingVertical: 6 },
 })

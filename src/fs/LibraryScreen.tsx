@@ -4,7 +4,6 @@ import { COMPONENT_IDS } from '@/config/constant'
 import { setComponentId, removeComponentId } from '@/core/common'
 import { CatalogDetail, type Entity } from './catalog/Catalog'
 import EffectsPage from './EffectsPage'
-import { DownloadPreferences } from './DownloadPanels'
 import type { Page } from './LibraryRoute'
 import HistoryPage from './HistoryPage'
 import DownloadPage from './DownloadPage'
@@ -13,7 +12,6 @@ export default function LibraryScreen({ page, componentId, catalog }: { page: Pa
   useLayoutEffect(() => trackLibraryPage(componentId), [componentId])
   if (page === 'catalog' && catalog?.length) return <CatalogDetail initial={catalog} componentId={componentId} />
   if (page === 'effects') return <EffectsPage componentId={componentId} />
-  if (page === 'options') return <DownloadPreferences componentId={componentId} />
   if (page === 'history') return <HistoryPage componentId={componentId} />
   return <DownloadPage componentId={componentId} />
 }

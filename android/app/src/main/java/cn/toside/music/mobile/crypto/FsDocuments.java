@@ -49,6 +49,17 @@ public final class FsDocuments extends ReactContextBaseJavaModule {
     });
   }
   @Override public String getName() { return "FsDocuments"; }
+
+  private final DownloadSizeProbe sizes = new DownloadSizeProbe();
+
+  @ReactMethod public void downloadSize(String group, String url, Promise promise) {
+    sizes.request(group, url, bytes -> promise.resolve((double) bytes));
+  }
+
+  @ReactMethod public void cancelDownloadSizes(String group) {
+    sizes.cancel(group);
+  }
+
   private static final int PICK_PATH = 0x4655;
   private static final class PathRequest {
     final Promise promise;

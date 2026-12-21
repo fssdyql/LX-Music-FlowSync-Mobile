@@ -111,6 +111,11 @@ const apply = () => {
   const metadataFile = 'service/metadata/MetadataManager.java'
   refine(playbackFile, 'if(state == PlaybackStateCompat.STATE_STOPPED) {',
     'if(state == PlaybackStateCompat.STATE_STOPPED && player.getPlaybackState() == Player.STATE_ENDED) {')
+  // Natural end hands off to the next item. Release playback locks without dropping the session.
+  refine(playbackFile, "} else if(Utils.isStopped(state) && !Utils.isStopped(previousState)) {\n                manager.onStop();\n            }",
+    "} else if(state == PlaybackStateCompat.STATE_STOPPED) {\n                manager.onPause();\n            } else if (state == PlaybackStateCompat.STATE_NONE) {\n                manager.onStop();\n            }")
+  refine(metadataFile, 'session.setPlaybackState(pb.build());',
+    'if (playback.getState() == PlaybackStateCompat.STATE_STOPPED && playback.getCurrentTrack() != null) {\n            pb.setState(PlaybackStateCompat.STATE_PAUSED, playback.getPosition(), 0f);\n        }\n        session.setPlaybackState(pb.build());')
   refine(metadataFile, "builder.setContentTitle(track.title);", "metadata.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, track.title);\n        metadata.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, track.artist);\n        metadata.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION, track.album);\n        builder.setContentTitle(track.title);")
   refine(metadataFile, "prevMetadata.putString(METADATA_KEY_TITLE, data.getString(\"title\"));", "prevMetadata.putString(METADATA_KEY_TITLE, data.getString(\"title\"));\n            prevMetadata.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, data.getString(\"title\"));\n            builder.setContentTitle(data.getString(\"title\"));")
   refine(metadataFile, "prevMetadata.putString(METADATA_KEY_ARTIST, data.getString(\"artist\"));", "prevMetadata.putString(METADATA_KEY_ARTIST, data.getString(\"artist\"));\n            prevMetadata.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, data.getString(\"artist\"));\n            builder.setContentText(data.getString(\"artist\"));")
