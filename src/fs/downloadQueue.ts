@@ -1,5 +1,5 @@
 import { davInstance } from '@/core/engines/webdavAuth'
-import { linkQuality, requestMusicUrl } from '@/core/engines/resolve'
+import { linkQuality, requestMusicUrl, type DownloadRequest } from '@/core/engines/resolve'
 import { type FileDetails, qualityMatches } from './fileQuality'
 import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native'
 import { getData, saveData } from '@/plugins/storage'
@@ -100,7 +100,7 @@ async function canWrite(folder?: DownloadFolder) {
   const permission = PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE
   return await PermissionsAndroid.check(permission) || await PermissionsAndroid.request(permission) === PermissionsAndroid.RESULTS.GRANTED
 }
-export async function enqueueMany(songs: readonly LX.Music.MusicInfoOnline[], value: DownloadOptions) {
+export async function enqueueMany(songs: readonly LX.Music.MusicInfoOnline[], value: DownloadOptions, request?: DownloadRequest) {
   await saveOptions(value)
   if (!await canWrite(value.folder)) return 'fs_dl_permission' as const
   const pending = new Set(queue.filter(q => ['waiting', 'active', 'publishing'].includes(q.state)).map(q => q.song.id))
@@ -111,9 +111,10 @@ export async function enqueueMany(songs: readonly LX.Music.MusicInfoOnline[], va
     added.push({ id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), song, options: { ...value }, state: 'waiting', progress: 0 })
   }
   if (!added.length) return 'fs_dl_duplicate' as const
+  const immediate = songs.length === 1 && !hasDownloads()
   queue.unshift(...added.reverse())
   emit()
-  void drain()
+  void drain(immediate ? request : undefined)
   return 'fs_dl_queued' as const
 }
 
@@ -155,7 +156,7 @@ export function remove(id?: string) {
   emit()
 }
 const pathFor = (id: string) => temporaryDirectoryPath + '/fsdl-' + id + '.part'
-async function drain(): Promise<void> {
+async function drain(request: DownloadRequest = requestMusicUrl): Promise<void> {
   if (active) return
   const item = queue.slice().reverse().find(q => q.state === 'waiting')
   if (!item) return
@@ -167,8 +168,8 @@ async function drain(): Promise<void> {
   const { song, options: opts } = item
   try {
     // A lower tier can win the playback race. Strict downloads must not enter it.
-    const tryExact = !opts.allowFallback || (!song.meta.mf && isExtendedDownload(song.source, opts.quality))
-    const exact = tryExact ? await requestMusicUrl(song, opts.quality, true).catch((err: unknown) => {
+    const tryExact = !opts.allowFallback || (!song.meta.mf && (song.source === 'tx' || isExtendedDownload(song.source, opts.quality)))
+    const exact = tryExact ? await request(song, opts.quality, true).catch((err: unknown) => {
       if (opts.allowFallback) return null
       if (!stopped()) item.reason = 'fs_quality_missing'
       throw err
@@ -214,7 +215,7 @@ async function drain(): Promise<void> {
     path = await native.identify(path)
     const stats = await native.audioStats(path)
     Object.assign(item, stats)
-    if (!opts.allowFallback && !qualityMatches(opts.quality, item.tier, stats)) {
+    if (!opts.allowFallback && !qualityMatches(opts.quality, item.tier, stats, song.meta.mf ? undefined : song.source)) {
       item.reason = 'fs_quality_missing'
       throw Error('Unexpected audio format')
     }

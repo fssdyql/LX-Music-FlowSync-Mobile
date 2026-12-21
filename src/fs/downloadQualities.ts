@@ -1,5 +1,19 @@
 import { mfQualities } from '@/core/engines/mfTracks'
-import { isExtendedDownload, qualityOrder } from '@/core/engines/strategy'
+import { isExtendedDownload, isTxCatalogTier, listedQuality, qualityOrder, supportsExtendedDownload } from '@/core/engines/strategy'
+
+type Song = LX.Music.MusicInfoOnline
+const ascending = [...qualityOrder].reverse()
+
+// A catalogue entry is not a confirmed URL. Keep ordinary QQ files selectable
+// even if a probe times out; the queue still resolves and verifies the selection.
+export function downloadChoices(song: Song, confirmed: LX.Quality[], advertised: LX.Quality[], checking: boolean) {
+  const pending = qualityOrder.filter(tier => !confirmed.includes(tier) && isTxCatalogTier(song, tier))
+  const tiers = qualityOrder.filter(tier => confirmed.includes(tier) || pending.includes(tier))
+  const unavailable = song.meta.mf || checking ? [] : qualityOrder.filter(tier =>
+    isExtendedDownload(song.source, tier) && !confirmed.includes(tier) &&
+    (listedQuality(song, tier) || supportsExtendedDownload(advertised)))
+  return { tiers, pending, unavailable }
+}
 
 // Never probe fallback URLs: a playable lower tier is not proof that the requested file exists.
 export async function probeDownloadQualities(
@@ -10,14 +24,19 @@ export async function probeDownloadQualities(
   onLink?: (tier: LX.Quality, url: string) => void,
 ) {
   const mf = song.meta.mf
-  const candidates = mf ? mfQualities(mf.song) : qualityOrder
+  // Start with the common files rather than spending the entire first wave on
+  // premium requests. Keep probing unlisted tiers for sources with extra files.
+  const candidates = mf ? mfQualities(mf.song) : song.source === 'tx' ? ascending : qualityOrder
   const confirmed = new Map<LX.Quality, string>()
   const available = (complete = false) => qualityOrder.filter((tier, index) => {
     const url = confirmed.get(tier)
     if (!url) return false
+    if (mf) return true
     // A script may silently return its default link for an unknown tier.
-    if (mf != null || !isExtendedDownload(song.source, tier)) return true
-    return complete && !qualityOrder.slice(index + 1).some(lower => confirmed.get(lower) === url)
+    const extended = isExtendedDownload(song.source, tier)
+    if (extended && !complete) return false
+    if (!extended && song.source !== 'tx') return true
+    return !qualityOrder.slice(index + 1).some(lower => confirmed.get(lower) === url)
   })
   let next = 0
   const worker = async() => {
@@ -32,6 +51,7 @@ export async function probeDownloadQualities(
       } catch { /* An unavailable tier must not hide other successful probes. */ }
     }
   }
-  await Promise.all([worker(), worker(), worker()])
+  const concurrency = !mf && song.source === 'tx' ? 2 : 3
+  await Promise.all(Array.from({ length: concurrency }, worker))
   if (current() && !mf && (song.source === 'tx' || song.source === 'kw')) report(available(true))
 }

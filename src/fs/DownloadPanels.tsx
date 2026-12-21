@@ -7,10 +7,11 @@ import Button from '@/screens/Home/Views/Setting/components/Button'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { createStyle, toast } from '@/utils/tools'
-import { requestMusicUrl } from '@/core/engines/resolve'
+import { createDownloadRequest, type DownloadRequest } from '@/core/engines/resolve'
 import { subscribeSessions } from '@/core/engines/runtime'
-import { isExtendedDownload, qualityOrder, supportsExtendedDownload } from '@/core/engines/strategy'
-import { probeDownloadQualities } from './downloadQualities'
+import { qualityOrder } from '@/core/engines/strategy'
+import { downloadChoices, probeDownloadQualities } from './downloadQualities'
+import { requestDownloadDetails } from './txDownload'
 import { createSizeLookup, listedSize, type DownloadSizes } from './downloadSizes'
 import { chooseFolder, type DownloadOptions, initDownloads, saveOptions, enqueueMany } from './downloadQueue'
 import { useFilePicker, type FileTarget } from './useFilePicker'
@@ -36,7 +37,7 @@ function useQualityLabels() {
   return (tier: LX.Quality) => labels[tier] ?? tier.toUpperCase()
 }
 
-function QualityList({ tiers, selected, select, song, sizes, disabled, unavailable = [] }: {
+function QualityList({ tiers, selected, select, song, sizes, disabled, unavailable = [], pending = [] }: {
   tiers: LX.Quality[]
   selected?: LX.Quality
   select: (tier: LX.Quality) => void
@@ -44,6 +45,7 @@ function QualityList({ tiers, selected, select, song, sizes, disabled, unavailab
   sizes?: DownloadSizes
   disabled: boolean
   unavailable?: LX.Quality[]
+  pending?: LX.Quality[]
 }) {
   const label = useQualityLabels()
   const t = useI18n()
@@ -51,10 +53,11 @@ function QualityList({ tiers, selected, select, song, sizes, disabled, unavailab
     const missing = unavailable.includes(tier)
     const measured = sizes?.[tier]
     const fallback = measured === null ? t('fs_dl_size_unknown') : measured ?? '…'
-    const size = song && (listedSize(song, tier) ?? (missing ? undefined : fallback))
+    const size = song && (listedSize(song, tier) ?? (missing || pending.includes(tier) ? undefined : fallback))
+    const note = missing ? t('fs_dl_unconfirmed') : pending.includes(tier) ? t('fs_dl_verify_later') : ''
     return <View key={tier} style={styles.row}>
       <CheckBox compact need size={0.94} disabled={disabled || missing} check={tier === selected} onChange={() => { select(tier) }}
-        label={label(tier) + (size ? ' (' + size + ')' : '') + (missing ? ' · ' + t('fs_dl_unconfirmed') : '')} />
+        label={label(tier) + (size ? ' (' + size + ')' : '') + (note ? ' · ' + note : '')} />
     </View>
   })}</>
 }
@@ -80,38 +83,55 @@ function StartDownload({ songs, onClose }: CloseProps & { songs: Song[] }) {
   const t = useI18n()
   const theme = useTheme()
   const { dialog, options, busy, setBusy, close } = useDownloadOptions()
-  const song = songs.length === 1 ? songs[0] : undefined
-  const [tiers, setTiers] = useState<LX.Quality[]>(song ? [] : qualityOrder)
-  const [checking, setChecking] = useState(!!song)
+  const original = songs.length === 1 ? songs[0] : undefined
+  const [song, setSong] = useState(original)
+  const [confirmed, setConfirmed] = useState<LX.Quality[]>([])
+  const [checking, setChecking] = useState(!!original)
   const [sizes, setSizes] = useState<DownloadSizes>({})
   const [revision, reload] = useState(0)
+  const request = useRef<DownloadRequest>()
   const [choice, choose] = useState<LX.Quality>()
   useEffect(() => {
-    if (!song) return
+    if (!original) return
     let live = true
-    setTiers([])
+    let sizeLookup: ReturnType<typeof createSizeLookup> | undefined
+    setConfirmed([])
     setSizes({})
     setChecking(true)
-    const sizeLookup = createSizeLookup(song, (tier, size) => {
-      if (live) setSizes(prev => ({ ...prev, [tier]: size }))
-    })
-    const unsubscribe = subscribeSessions(() => { live = false; sizeLookup.cancel(); reload(n => n + 1) })
-    void probeDownloadQualities(song, requestMusicUrl, () => live, setTiers, (tier, url) => {
-      void sizeLookup.lookup(tier, url)
-    }).finally(() => { if (live) setChecking(false) })
-    return () => { live = false; sizeLookup.cancel(); unsubscribe() }
-  }, [song, revision])
+    const details = requestDownloadDetails(original)
+    const cancel = () => {
+      if (!live) return
+      live = false
+      request.current = undefined
+      details?.cancel()
+      sizeLookup?.cancel()
+    }
+    const unsubscribe = subscribeSessions(() => { cancel(); reload(n => n + 1) })
+    const check = async() => {
+      const track = details ? await details.promise : original
+      if (!live) return
+      setSong(track)
+      sizeLookup = createSizeLookup(track, (tier, size) => {
+        if (live) setSizes(prev => ({ ...prev, [tier]: size }))
+      })
+      request.current = createDownloadRequest()
+      await probeDownloadQualities(track, request.current, () => live, setConfirmed, (tier, url) => {
+        void sizeLookup?.lookup(tier, url)
+      })
+    }
+    void check().finally(() => { if (live) setChecking(false) })
+    return () => { unsubscribe(); cancel() }
+  }, [original, revision])
+  const { tiers, pending, unavailable } = song
+    ? downloadChoices(song, confirmed, global.lx.qualityList?.[song.source] ?? [], checking)
+    : { tiers: qualityOrder, pending: [], unavailable: [] }
   const wanted = choice ?? options?.quality
-  const selected = wanted && tiers.includes(wanted) ? wanted : checking || choice ? undefined : tiers[0]
-  const advertised = song ? global.lx.qualityList?.[song.source] ?? [] : []
-  const unavailable = song && !song.meta.mf && !checking ? ascending.filter(tier =>
-    isExtendedDownload(song.source, tier) && !tiers.includes(tier) &&
-    (song.meta._qualitys?.[tier] != null || song.meta.qualitys?.some(q => q.type === tier) || supportsExtendedDownload(advertised))) : []
+  const selected = wanted && tiers.includes(wanted) ? wanted : checking || choice ? undefined : confirmed[0] ?? tiers[0]
   const save = async() => {
     if (!options || !selected || busy) return
     setBusy(true)
     try {
-      const key = await enqueueMany(songs, { ...options, quality: selected })
+      const key = await enqueueMany(song ? [song] : songs, { ...options, quality: selected }, request.current)
       toast(t(key))
       if (key === 'fs_dl_queued') close()
     } catch { Alert.alert(t('fs_failed')) } finally { setBusy(false) }
@@ -120,9 +140,9 @@ function StartDownload({ songs, onClose }: CloseProps & { songs: Song[] }) {
     <View style={styles.startContent}>
       <Text size={14} style={styles.title} numberOfLines={1}>{song ? song.name + (song.singer ? ' · ' + song.singer : '') : t('fs_download') + ' × ' + songs.length}</Text>
       <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
-        <QualityList tiers={tiers} song={song} sizes={sizes} selected={selected} select={choose} unavailable={unavailable} disabled={busy || !options} />
+        <QualityList tiers={tiers} song={song} sizes={sizes} selected={selected} select={choose} pending={pending} unavailable={unavailable} disabled={busy || !options} />
         {checking && <Text size={12} color={theme['c-font-label']}>{t('fs_mf_checking')}</Text>}
-        {!checking && (!tiers.length || unavailable.length > 0) && <View style={styles.retry}>
+        {!checking && (!tiers.length || unavailable.length > 0 || pending.length > 0) && <View style={styles.retry}>
           {!tiers.length && <Text size={13}>{t('fs_mf_unavailable')}</Text>}
           <TouchableOpacity disabled={busy} accessibilityRole="button" onPress={() => { reload(n => n + 1) }} style={styles.retryButton}>
             <Text size={13} color={theme['c-primary-font']}>{t('fs_mf_retry')}</Text>

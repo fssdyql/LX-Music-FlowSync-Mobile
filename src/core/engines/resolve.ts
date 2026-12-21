@@ -2,7 +2,7 @@ import { accountRevision, getAccountUrl } from '@/fs/accounts'
 import { toOldMusicInfo } from '@/utils'
 import settingState from '@/store/setting/state'
 import { pluginProviders, resolveMfTrack, sourceVersion } from './runtime'
-import { isExtendedDownload, qualitySteps, resolveProviders, supportsExtendedDownload, validateUrl } from './strategy'
+import { isExtendedDownload, isTxCatalogTier, qualityOrder, qualitySteps, resolveProviders, supportsExtendedDownload, validateUrl } from './strategy'
 
 export const requestMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, exactOnly = false) => {
   // A MusicFree search result can only be resolved by its originating plugin.
@@ -33,10 +33,14 @@ export const requestMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, qualit
     const result = await resolveProviders(providers, quality, mode, active, exactOnly)
     return { url: result.url, type: result.quality }
   } catch (error) {
-    if (!exactOnly || !active() || !isExtendedDownload(musicInfo.source, quality)) throw error
-    // Only after declared providers fail, try the same tier on older lossless LX sources.
-    // Never promote the script's published list or change normal playback negotiation.
-    const compatible = providers.filter(provider => !provider.qualities.includes(quality) && supportsExtendedDownload(provider.qualities))
+    if (!exactOnly || !active()) throw error
+    const extended = isExtendedDownload(musicInfo.source, quality)
+    if (!extended && !isTxCatalogTier(musicInfo, quality)) throw error
+    // Some LX manifests omit ordinary QQ tiers. Try the exact catalogue tier on
+    // higher-capability providers only after all declared routes have failed.
+    const higher = qualityOrder.slice(0, qualityOrder.indexOf(quality))
+    const compatible = providers.filter(({ qualities }) => !qualities.includes(quality) &&
+      (extended ? supportsExtendedDownload(qualities) : qualities.some(tier => higher.includes(tier))))
       .map(provider => ({ ...provider, qualities: [quality] }))
     if (!compatible.length) throw error
     const result = await resolveProviders(compatible, quality, mode, active, true)
@@ -52,6 +56,30 @@ const lastQuality = new Map<string, LX.Quality>()
 export const linkKey = (music: LX.Music.MusicInfoOnline, quality: LX.Quality, toggle: boolean) => {
   return [sourceVersion(), accountRevision(), settingState.setting['common.sourcePlayMode'], music.source, music.id, quality, toggle].join(':')
 }
+
+export type DownloadRequest = (song: LX.Music.MusicInfoOnline, quality: LX.Quality, exact: true) => ReturnType<typeof requestMusicUrl>
+
+// One dialog and its immediate download share a short-lived request. Queued
+// tasks and retries always resolve afresh; URLs never enter the task record.
+export function createDownloadRequest(): DownloadRequest {
+  const pending = new Map<string, { result: ReturnType<typeof requestMusicUrl>, expires: number }>()
+  return async(song, quality, exact) => {
+    if (song.source !== 'tx' || song.meta.mf) return requestMusicUrl(song, quality, exact)
+    const key = linkKey(song, quality, false)
+    const cached = pending.get(key)
+    if (cached && cached.expires > Date.now()) return cached.result
+    const result = requestMusicUrl(song, quality, exact).then(link => {
+      if (key !== linkKey(song, quality, false)) throw Error('Source changed')
+      return link
+    })
+    pending.set(key, { result, expires: Date.now() + 30000 })
+    try { return await result } catch (err) {
+      if (pending.get(key)?.result === result) pending.delete(key)
+      throw err
+    }
+  }
+}
+
 export const readLink = (key: string): Link | undefined => {
   const link = links.get(key)
   if (link && link.expires > Date.now()) return link

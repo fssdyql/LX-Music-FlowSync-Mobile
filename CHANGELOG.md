@@ -6,6 +6,19 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.1.4] FS Music - 2026-12-21
+
+### QQ 音乐单曲下载
+
+- 修复音质检测遇到取链失败时，部分歌曲只剩臻品档位可选的问题。优先检查 128K、320K 和 FLAC，旧歌单信息不全时按歌曲标识查询文件大小与音质。
+- 曲库中有记录、暂未取得链接的普通档位会标注「下载时核验」，可以选择后直接下载，也可以重试检测。实际可用音质取决于歌曲、音源和账号权限。
+- 兼容部分音质声明不完整的 LX 音源。单曲立即下载时短暂复用同一档位的取链结果，减少重复请求。排队等待或重试的任务会重新取链。
+- 关闭「允许降级」时，加强对普通档位实际文件格式和码率的核对，避免把音源返回的默认文件当成所选音质。
+
+### 下载安装
+
+下载 `FS-Music-v0.1.4-arm64-v8a.apk`，可使用 `SHA256SUMS` 校验。不同签名的测试版无法直接覆盖安装，迁移前请备份应用数据和本地歌曲，并保管好备份口令。
+
 ## [0.1.3] FS Music - 2026-12-21
 
 ### 播放与通知

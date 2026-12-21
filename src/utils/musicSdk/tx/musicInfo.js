@@ -10,9 +10,10 @@ const getSinger = (singers) => {
   return arr.join('、')
 }
 
-export default (songmid) => {
-  const requestObj = httpFetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
+export const requestTrackInfo = (songmid, timeout = 15000) => {
+  const request = httpFetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
     method: 'post',
+    timeout,
     headers: {
       'User-Agent': 'Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)',
     },
@@ -32,10 +33,17 @@ export default (songmid) => {
       },
     },
   })
-  return requestObj.promise.then(({ body }) => {
-    // console.log(body)
-    if (body.code != 0 || body.req.code != 0) return Promise.reject(new Error('获取歌曲信息失败'))
-    const item = body.req.data.track_info
+  return {
+    cancel: request.cancelHttp,
+    promise: request.promise.then(({ statusCode, body }) => {
+      if (statusCode !== 200 || body?.code != 0 || body.req?.code != 0) throw new Error('获取歌曲信息失败')
+      return body.req.data.track_info
+    }),
+  }
+}
+
+export default (songmid) => {
+  return requestTrackInfo(songmid).promise.then(item => {
     if (!item.file?.media_mid) return null
 
     const { types, _types } = txQualities(item.file)

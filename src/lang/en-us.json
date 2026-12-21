@@ -217,6 +217,7 @@
   "fs_dl_remove": "Remove entry",
   "fs_dl_size_unknown": "Size unknown",
   "fs_dl_unconfirmed": "Unconfirmed",
+  "fs_dl_verify_later": "Verify on download",
   "fs_dl_quality": "Download quality",
   "fs_dl_dir": "Save folder",
   "fs_dl_queued": "Added to downloads",

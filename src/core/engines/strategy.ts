@@ -5,6 +5,12 @@ export function isExtendedDownload(source: LX.OnlineSource, quality: LX.Quality)
   return (source === 'tx' || source === 'kw') && ['atmos', 'atmos_plus', 'master'].includes(quality)
 }
 
+export const listedQuality = (song: LX.Music.MusicInfoOnline, tier: LX.Quality) =>
+  song.meta._qualitys?.[tier] != null || !!song.meta.qualitys?.some(q => q.type === tier)
+
+export const isTxCatalogTier = (song: LX.Music.MusicInfoOnline, tier: LX.Quality) =>
+  song.source === 'tx' && !song.meta.mf && ['128k', '320k', 'flac', 'flac24bit', 'hires'].includes(tier) && listedQuality(song, tier)
+
 export const supportsExtendedDownload = (qualities: readonly LX.Quality[]) =>
   qualities.some(tier => ['flac24bit', 'hires', 'atmos', 'atmos_plus', 'master'].includes(tier))
 

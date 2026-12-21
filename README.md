@@ -16,13 +16,13 @@
 
 FS Music（LX Music FlowSync Mobile）是 [LX Music 移动版](https://github.com/lyswhut/lx-music-mobile) 的第三方增强版，也是 [LX Music BLive 桌面版](https://github.com/fssdyql/LX-music-BLive-desktop) 的姊妹项目。移动版沿用落雪原有的列表、搜索和播放界面，把桌面版的音源管理、曲库浏览、播放记录和音效等功能带到手机上。直播间点歌与 OBS 挂件请使用桌面版。
 
-当前版本：**FS Music v0.1.3**，基于上游 **LX Music 移动版 v1.9.4**。[完整更新记录](./CHANGELOG.md) · [使用问题](https://github.com/fssdyql/LX-Music-FlowSync-Mobile/issues) · [源码构建](./doc/BUILD.md)
+当前版本：**FS Music v0.1.4**，基于上游 **LX Music 移动版 v1.9.4**。[完整更新记录](./CHANGELOG.md) · [使用问题](https://github.com/fssdyql/LX-Music-FlowSync-Mobile/issues) · [源码构建](./doc/BUILD.md)
 
 > **本软件免费开源。** 请从本仓库的 Releases 下载。软件不附带第三方音源、插件、账号或音乐文件。
 
 ## 📥 下载安装
 
-前往 [Releases 发布页](https://github.com/fssdyql/LX-Music-FlowSync-Mobile/releases)，在对应版本的 **Assets** 中下载 `FS-Music-v0.1.3-arm64-v8a.apk`。目前仅提供 Android **arm64-v8a** 安装包。`SHA256SUMS` 用于校验下载文件，`Source code` 是源码。
+前往 [Releases 发布页](https://github.com/fssdyql/LX-Music-FlowSync-Mobile/releases)，在对应版本的 **Assets** 中下载 `FS-Music-v0.1.4-arm64-v8a.apk`。目前仅提供 Android **arm64-v8a** 安装包。`SHA256SUMS` 用于校验下载文件，`Source code` 是源码。
 
 FS Music 使用独立包名 `io.github.fssdyql.fsmusic`，可以和原版同时安装。两个应用的数据相互独立。升级时需使用相同签名；从不同签名的测试版迁移前，先备份数据和本地歌曲，并确认记得备份口令。
 
@@ -63,6 +63,7 @@ FS Music 使用独立包名 `io.github.fssdyql.fsmusic`，可以和原版同时�
 - **音质选择**：在标准、高品质、无损、24bit 等档位基础上，增加 Hi-Res、臻品音质、臻品音质 2.0 和臻品母带等选项。实际可用档位取决于歌曲、平台权限和来源能力。MusicFree 标准接口最高为 `super`，不同插件对档位的映射可能不同。
 - **MF 播放偏好**：在「设置 → 播放设置 → 优先播放音质」为 MF 插件选择「优先高音质」或「优先低音质」，独立于下载音质。
 - **开始下载**：在歌曲菜单点「下载」，在弹窗中按从低到高的顺序选择音质并确认。单曲下载会核对可用档位，部分未确认的高音质可点「重试」。多选下载列出全部档位，跳过本地文件。
+- **QQ 音乐单曲**：优先检查 128K、320K 和 FLAC。曲库列出了文件但暂时没拿到链接时，标有「下载时核验」的档位仍可选择。可以直接确认下载，也可以先点「重试」。若音源不支持或账号无权限，仍可能无法下载。
 - **文件大小**：单曲下载优先显示歌曲提供的大小；信息缺失时查询对应档位的音频链接。查询期间显示“…”；服务端未返回有效长度时显示“大小未知”，不影响下载。
 - **下载偏好**：点下载列表右上角的齿轮，或进入「设置 → 播放设置 → 下载偏好」，可设置默认音质、文件名顺序和保存目录（默认 `Music/FS Music`）。关闭「允许降级」后只请求所选档位，音质不符时提示失败。
 - **歌词与标签**：可嵌入封面、将歌词嵌入音频或保存同名 LRC。开启任一歌词保存方式后，可分别设置翻译、罗马音和 LX 逐字歌词。歌曲提供罗马音时，勾选「嵌入罗马音歌词」即可一同写入。格式不支持嵌入歌词时，会尝试另存歌词文件。

@@ -217,6 +217,7 @@
   "fs_dl_remove": "移除紀錄",
   "fs_dl_size_unknown": "大小未知",
   "fs_dl_unconfirmed": "未確認",
+  "fs_dl_verify_later": "下載時驗證",
   "fs_dl_quality": "下載音質",
   "fs_dl_dir": "儲存目錄",
   "fs_dl_queued": "已加入下載列表",
