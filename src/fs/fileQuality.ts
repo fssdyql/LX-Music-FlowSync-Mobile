@@ -3,6 +3,11 @@ export function qualityMatches(requested: string, resolved: string | undefined, 
   if (!resolved || requested !== resolved) return false
   const format = info.format.toLowerCase()
   const lossy = ['mp3', 'aac', 'ogg'].includes(format)
+  // A script's URL or tier label is not proof of bit depth. Android reads
+  // the encoded sample rate and depth directly from FLAC STREAMINFO.
+  if (source === 'tx' && (requested === 'flac24bit' || requested === 'hires')) {
+    return format === 'flac' && (info.bits ?? 0) >= 24 && (info.sampleRate ?? 0) >= 44100
+  }
   // A QQ source with an incomplete manifest may return its default lossless
   // file even when asked for a smaller download. Don't relabel it as MP3.
   if (source === 'tx' && (requested === '128k' || requested === '320k')) {

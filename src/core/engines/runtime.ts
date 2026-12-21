@@ -6,7 +6,7 @@ import { destroyRuntime, loadScript, readPluginOptions } from '@/utils/nativeMod
 import { getUserApiScript, saveMfManifest } from '@/utils/data'
 import { action, state } from '@/store/userApi'
 import settingState from '@/store/setting/state'
-import { parseSelection, resolveProviders, type Provider } from './strategy'
+import { isHdTier, parseSelection, resolveProviders, type Provider } from './strategy'
 import { wrapMF } from './musicFree'
 
 interface Session {
@@ -43,14 +43,16 @@ export const sourceDescription = (id: string) => {
 }
 export const sourceStatus = (id: string) => sessions.find(item => item.id === id)?.status
 
-export const pluginProviders = (source: LX.OnlineSource, musicInfo: unknown): Provider[] => {
+export const pluginProviders = (source: LX.OnlineSource, musicInfo: unknown, acceptTxHdAlias = false): Provider[] => {
   return sessions.filter(item => item.status === 'ready' && item.sources?.[source]?.actions.includes('musicUrl')).map(item => ({
     id: item.id,
     qualities: item.sources![source].qualitys,
     getUrl: async type => {
       const result = await send(item.runtimeId, { source, action: 'musicUrl', info: { type, musicInfo } })
       if (!sessions.includes(item)) throw new Error('Source changed')
-      if (result.data.type && result.data.type !== type) throw new Error('Unexpected quality')
+      const reported = result.data.type
+      const equivalent = acceptTxHdAlias && source === 'tx' && isHdTier(type) && isHdTier(reported)
+      if (reported && reported !== type && !equivalent) throw new Error('Unexpected quality')
       return result.data.url
     },
   }))

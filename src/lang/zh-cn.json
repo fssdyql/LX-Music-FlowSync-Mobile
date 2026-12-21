@@ -130,6 +130,8 @@
   "fs_dl_320": "高品质",
   "fs_dl_flac": "无损",
   "fs_quality_missing": "所选音质不可用，请换一个档位",
+  "fs_dl_hd_missing": "未取得 24-bit 音频，请检查音源或账号权限",
+  "fs_dl_hd_mismatch": "返回文件未通过 24-bit FLAC 校验，未保存",
   "fs_unverified": "未标明",
   "fs_convert": "允许降级",
   "fs_no_side": "独立歌词未保存",

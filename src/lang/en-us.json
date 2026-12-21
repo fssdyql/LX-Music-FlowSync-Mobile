@@ -130,6 +130,8 @@
   "fs_dl_320": "High",
   "fs_dl_flac": "Lossless",
   "fs_quality_missing": "Chosen quality unavailable. Choose another tier.",
+  "fs_dl_hd_missing": "No 24-bit audio link. Check your source or account access.",
+  "fs_dl_hd_mismatch": "The file failed 24-bit FLAC verification and was not saved.",
   "fs_unverified": "Unknown",
   "fs_convert": "Allow fallback",
   "fs_no_side": "LRC could not be saved",

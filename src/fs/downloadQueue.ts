@@ -1,5 +1,6 @@
 import { davInstance } from '@/core/engines/webdavAuth'
-import { linkQuality, requestMusicUrl, type DownloadRequest } from '@/core/engines/resolve'
+import { linkQuality, requestMusicUrl, txHdAttempts, type DownloadRequest } from '@/core/engines/resolve'
+import { requestDownloadDetails } from './txDownload'
 import { type FileDetails, qualityMatches } from './fileQuality'
 import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native'
 import { getData, saveData } from '@/plugins/storage'
@@ -7,7 +8,7 @@ import { downloadFile, temporaryDirectoryPath, stopDownload, unlink } from '@/ut
 import { writeDownloadCover } from './downloadCover'
 import { writeLyric } from '@/utils/localMediaMetadata'
 import { getMusicUrl, getLyricInfo } from '@/core/music'
-import { isExtendedDownload, qualityOrder } from '@/core/engines/strategy'
+import { isExtendedDownload, isTxHd, qualityOrder } from '@/core/engines/strategy'
 import { makeLyrics } from './downloadLyrics'
 
 export interface DownloadFolder { uri: string, name: string }
@@ -35,7 +36,7 @@ export interface Task extends Partial<FileDetails> {
   progress: number
   audio?: string
   lyric?: string
-  reason?: 'fs_quality_missing' | 'fs_tag_failed' | 'fs_no_side' | 'fs_dl_permission' | 'fs_dl_bad_file' | 'fs_dl_no_lyrics' | 'fs_cover_failed'
+  reason?: 'fs_quality_missing' | 'fs_dl_hd_missing' | 'fs_dl_hd_mismatch' | 'fs_tag_failed' | 'fs_no_side' | 'fs_dl_permission' | 'fs_dl_bad_file' | 'fs_dl_no_lyrics' | 'fs_cover_failed'
 }
 const native = NativeModules.FsDocuments as {
   audioStats: (path: string) => Promise<FileDetails>
@@ -143,6 +144,7 @@ async function scheduleRetry(id?: string) {
     task.state = 'waiting'
     task.progress = 0
     task.reason = undefined
+    task.tier = undefined
     running.add(task.song.id)
     count++
   }
@@ -156,6 +158,40 @@ export function remove(id?: string) {
   emit()
 }
 const pathFor = (id: string) => temporaryDirectoryPath + '/fsdl-' + id + '.part'
+async function transferAudio(item: Task, url: string, path: string) {
+  const song = item.song
+  const onProgress = ({ bytesWritten, contentLength }: { bytesWritten: number, contentLength: number }) => {
+    if (active !== item || item.state !== 'active') return
+    item.progress = contentLength > 0 ? Math.min(99, Math.round(bytesWritten / contentLength * 100)) : 0
+    emit(false)
+  }
+  const davId = davInstance(song.meta?.mf, url)
+  let response: { statusCode: number, bytesWritten: number }
+  if (davId) {
+    const subscription = DeviceEventEmitter.addListener('fsDavProgress', (event: { job: string, bytesWritten: number, contentLength: number }) => {
+      if (event.job === item.id) onProgress(event)
+    })
+    cancelDav = () => NativeModules.UserApiModule.davCancel(davId, 'download:' + item.id)
+    try {
+      const bytesWritten: number = await NativeModules.UserApiModule.davDownload(davId, item.id, url)
+      response = { statusCode: 200, bytesWritten }
+    } finally {
+      subscription.remove()
+      cancelDav = null
+    }
+  } else {
+    const request = downloadFile(url, path, {
+      connectionTimeout: 20000, readTimeout: 45000, progressInterval: 350, progress: onProgress,
+    })
+    job = request.jobId
+    response = await request.promise
+  }
+  job = null
+  if (item.state === 'stopped') return
+  if (response.statusCode < 200 || response.statusCode >= 300 || !response.bytesWritten) throw Error('Download failed')
+  return native.identify(path)
+}
+
 async function drain(request: DownloadRequest = requestMusicUrl): Promise<void> {
   if (active) return
   const item = queue.slice().reverse().find(q => q.state === 'waiting')
@@ -167,57 +203,58 @@ async function drain(request: DownloadRequest = requestMusicUrl): Promise<void> 
   const stopped = () => item.state === 'stopped'
   const { song, options: opts } = item
   try {
-    // A lower tier can win the playback race. Strict downloads must not enter it.
+    const hd = isTxHd(song, opts.quality)
+    const details = hd ? requestDownloadDetails(song) : undefined
+    const track = details ? await details.promise : song
+    if (stopped()) return
+    const attempts = hd ? txHdAttempts(track, opts.quality, () => !stopped()) : undefined
+    let hdError: Task['reason'] = 'fs_dl_hd_missing'
     const tryExact = !opts.allowFallback || (!song.meta.mf && (song.source === 'tx' || isExtendedDownload(song.source, opts.quality)))
-    const exact = tryExact ? await request(song, opts.quality, true).catch((err: unknown) => {
-      if (opts.allowFallback) return null
-      if (!stopped()) item.reason = 'fs_quality_missing'
-      throw err
-    }) : null
-    if (stopped()) return
-    const url = exact?.url ?? await getMusicUrl({ musicInfo: song, quality: opts.quality, isRefresh: true })
-    if (stopped()) return
-    if (!/^https?:\/\//i.test(url)) throw Error('Invalid download URL')
-    item.tier = exact?.type ?? linkQuality(url)
-    if (!opts.allowFallback && item.tier !== opts.quality) {
-      item.reason = 'fs_quality_missing'
-      throw Error('Unavailable quality')
-    }
-    const onProgress = ({ bytesWritten, contentLength }: { bytesWritten: number, contentLength: number }) => {
-      if (active !== item || item.state !== 'active') return
-      item.progress = contentLength > 0 ? Math.min(99, Math.round(bytesWritten / contentLength * 100)) : 0
-      emit(false)
-    }
-    const davId = davInstance(song.meta?.mf, url)
-    let response: { statusCode: number, bytesWritten: number }
-    if (davId) {
-      const subscription = DeviceEventEmitter.addListener('fsDavProgress', (event: { job: string, bytesWritten: number, contentLength: number }) => {
-        if (event.job === item.id) onProgress(event)
-      })
-      cancelDav = () => NativeModules.UserApiModule.davCancel(davId, 'download:' + item.id)
-      try {
-        const bytesWritten: number = await NativeModules.UserApiModule.davDownload(davId, item.id, url)
-        response = { statusCode: 200, bytesWritten }
-      } finally {
-        subscription.remove()
-        cancelDav = null
+    let exact = attempts && request === requestMusicUrl
+      ? await attempts.next().catch(() => null)
+      : tryExact ? await request(track, opts.quality, true).catch(() => null) : null
+    while (!stopped()) {
+      if (attempts && !attempts.active()) throw Error('Source changed')
+      if (!exact && !opts.allowFallback) {
+        item.reason = hd ? hdError : 'fs_quality_missing'
+        throw Error('Unavailable quality')
       }
-    } else {
-      const request = downloadFile(url, path, {
-        connectionTimeout: 20000, readTimeout: 45000, progressInterval: 350, progress: onProgress,
-      })
-      job = request.jobId
-      response = await request.promise
-    }
-    job = null
-    if (stopped()) return
-    if (response.statusCode < 200 || response.statusCode >= 300 || !response.bytesWritten) throw Error('Download failed')
-    path = await native.identify(path)
-    const stats = await native.audioStats(path)
-    Object.assign(item, stats)
-    if (!opts.allowFallback && !qualityMatches(opts.quality, item.tier, stats, song.meta.mf ? undefined : song.source)) {
-      item.reason = 'fs_quality_missing'
-      throw Error('Unexpected audio format')
+      const url = exact?.url ?? await getMusicUrl({ musicInfo: track, quality: hd ? 'flac' : opts.quality, isRefresh: true })
+      if (stopped()) return
+      if (attempts && !attempts.active()) throw Error('Source changed')
+      if (!/^https?:\/\//i.test(url)) throw Error('Invalid download URL')
+      const tier = exact?.type ?? linkQuality(url)
+      if (!opts.allowFallback && tier !== opts.quality) {
+        item.reason = 'fs_quality_missing'
+        throw Error('Unavailable quality')
+      }
+      try {
+        const identified = await transferAudio(item, url, path)
+        if (!identified) return
+        path = identified
+        const stats = await native.audioStats(path)
+        if (stopped()) return
+        if (attempts && !attempts.active()) throw Error('Source changed')
+        // Even with fallback enabled, exhaust HD sources before requesting FLAC.
+        if ((!opts.allowFallback || (hd && exact)) && !qualityMatches(opts.quality, tier, stats, song.meta.mf ? undefined : song.source)) {
+          if (hd) hdError = 'fs_dl_hd_mismatch'
+          else item.reason = 'fs_quality_missing'
+          throw Error('Unexpected audio format')
+        }
+        item.tier = tier
+        Object.assign(item, stats)
+        break
+      } catch (err) {
+        if (!attempts || !exact || !attempts.active()) throw err
+        job = null
+        if (hdError !== 'fs_dl_hd_mismatch') hdError = 'fs_dl_bad_file'
+        attempts.reject(exact)
+        await unlink(path).catch(() => {})
+        path = pathFor(item.id)
+        item.progress = 0
+        if (!attempts.active()) throw Error('Source changed')
+        exact = await attempts.next().catch(() => null)
+      }
     }
     if (stopped()) return
     let lyrics = ''

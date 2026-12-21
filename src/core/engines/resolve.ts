@@ -2,7 +2,71 @@ import { accountRevision, getAccountUrl } from '@/fs/accounts'
 import { toOldMusicInfo } from '@/utils'
 import settingState from '@/store/setting/state'
 import { pluginProviders, resolveMfTrack, sourceVersion } from './runtime'
-import { isExtendedDownload, isTxCatalogTier, qualityOrder, qualitySteps, resolveProviders, supportsExtendedDownload, validateUrl } from './strategy'
+import { isExtendedDownload, isTxCatalogTier, isTxHd, qualityOrder, qualitySteps, resolveProviders, supportsExtendedDownload, validateUrl } from './strategy'
+
+interface HdAttempt {
+  active: () => boolean
+  routes: Set<string>
+  urls: Set<string>
+}
+
+// A route is one source and one spelling, not the URL: many links are signed
+// anew on every call. Never send a URL from a previous source into a script.
+async function resolveTxHd(song: LX.Music.MusicInfoOnline, quality: LX.Quality, attempt: HdAttempt) {
+  const { active, routes, urls } = attempt
+  const mode = settingState.setting['common.sourcePlayMode']
+  const providers = pluginProviders('tx', toOldMusicInfo(song), true)
+  const accept = (value: unknown) => {
+    const url = validateUrl(value)
+    if (!active() || urls.has(url)) throw Error('Download route unavailable')
+    return url
+  }
+  // The host account uses a single RS01 file for both names.
+  if (!routes.has('account') && active()) {
+    routes.add('account')
+    try {
+      const url = accept(await getAccountUrl(song, quality))
+      return { url, type: quality, route: 'account' }
+    } catch {}
+  }
+  const alias = quality === 'hires' ? 'flac24bit' : 'hires'
+  // Prefer the exact declared tier, then its declared equivalent. Only then
+  // probe incomplete LX manifests; the file must still pass the 24-bit check.
+  for (const declared of [true, false]) {
+    for (const tier of [quality, alias] as LX.Quality[]) {
+      if (!active()) throw Error('Source changed')
+      const candidates = providers.filter(p => !routes.has(p.id + ':' + tier) &&
+        (declared ? p.qualities.includes(tier) : !p.qualities.includes(tier) &&
+          (supportsExtendedDownload(p.qualities) || p.qualities.includes('flac'))))
+      if (!candidates.length) continue
+      const sources = candidates.map(p => ({
+        id: p.id + ':' + tier, qualities: [tier], getUrl: async() => accept(await p.getUrl(tier)),
+      }))
+      try {
+        const result = await resolveProviders(sources, tier, mode, active, true)
+        return { url: result.url, type: quality, route: result.providerId }
+      } catch {
+        for (const source of sources) routes.add(source.id)
+      }
+    }
+  }
+  throw Error('No high-resolution file')
+}
+
+export function txHdAttempts(song: LX.Music.MusicInfoOnline, quality: LX.Quality, current: () => boolean) {
+  const version = sourceVersion()
+  const account = accountRevision()
+  const active = () => current() && version === sourceVersion() && account === accountRevision()
+  const attempt: HdAttempt = { active, routes: new Set(), urls: new Set() }
+  return {
+    active,
+    reject(link: { url: string, route?: string }) {
+      if (link.route) attempt.routes.add(link.route)
+      attempt.urls.add(link.url)
+    },
+    next: async() => resolveTxHd(song, quality, attempt),
+  }
+}
 
 export const requestMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, quality: LX.Quality, exactOnly = false) => {
   // A MusicFree search result can only be resolved by its originating plugin.
@@ -10,6 +74,7 @@ export const requestMusicUrl = async(musicInfo: LX.Music.MusicInfoOnline, qualit
     const result = await resolveMfTrack(musicInfo.meta.mf, quality, exactOnly)
     return { url: result.url, type: result.quality }
   }
+  if (exactOnly && isTxHd(musicInfo, quality)) return txHdAttempts(musicInfo, quality, () => true).next()
   const account = accountRevision()
   const active = () => account === accountRevision()
   const mode = settingState.setting['common.sourcePlayMode']

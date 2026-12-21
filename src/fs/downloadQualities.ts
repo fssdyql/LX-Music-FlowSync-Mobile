@@ -1,5 +1,5 @@
 import { mfQualities } from '@/core/engines/mfTracks'
-import { isExtendedDownload, isTxCatalogTier, listedQuality, qualityOrder, supportsExtendedDownload } from '@/core/engines/strategy'
+import { isExtendedDownload, isHdTier, isTxCatalogTier, isTxHd, listedQuality, qualityOrder, supportsExtendedDownload } from '@/core/engines/strategy'
 
 type Song = LX.Music.MusicInfoOnline
 const ascending = [...qualityOrder].reverse()
@@ -7,7 +7,10 @@ const ascending = [...qualityOrder].reverse()
 // A catalogue entry is not a confirmed URL. Keep ordinary QQ files selectable
 // even if a probe times out; the queue still resolves and verifies the selection.
 export function downloadChoices(song: Song, confirmed: LX.Quality[], advertised: LX.Quality[], checking: boolean) {
-  const pending = qualityOrder.filter(tier => !confirmed.includes(tier) && isTxCatalogTier(song, tier))
+  const canTryHd = advertised.includes('flac') || supportsExtendedDownload(advertised) ||
+    confirmed.some(isHdTier) || listedQuality(song, 'flac24bit') || listedQuality(song, 'hires')
+  const pending = qualityOrder.filter(tier => !confirmed.includes(tier) &&
+    (isTxCatalogTier(song, tier) || (isTxHd(song, tier) && canTryHd)))
   const tiers = qualityOrder.filter(tier => confirmed.includes(tier) || pending.includes(tier))
   const unavailable = song.meta.mf || checking ? [] : qualityOrder.filter(tier =>
     isExtendedDownload(song.source, tier) && !confirmed.includes(tier) &&
@@ -36,7 +39,10 @@ export async function probeDownloadQualities(
     const extended = isExtendedDownload(song.source, tier)
     if (extended && !complete) return false
     if (!extended && song.source !== 'tx') return true
-    return !qualityOrder.slice(index + 1).some(lower => confirmed.get(lower) === url)
+    return !qualityOrder.slice(index + 1).some(lower => {
+      if (isTxHd(song, tier) && isHdTier(lower)) return false
+      return confirmed.get(lower) === url
+    })
   })
   let next = 0
   const worker = async() => {

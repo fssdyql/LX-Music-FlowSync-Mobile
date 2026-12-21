@@ -130,6 +130,8 @@
   "fs_dl_320": "高品質",
   "fs_dl_flac": "無損",
   "fs_quality_missing": "所選音質不可用，請更換選項",
+  "fs_dl_hd_missing": "未取得 24-bit 音訊，請檢查音源或帳號權限",
+  "fs_dl_hd_mismatch": "傳回的檔案未通過 24-bit FLAC 驗證，未儲存",
   "fs_unverified": "未標明",
   "fs_convert": "允許降級",
   "fs_no_side": "獨立歌詞未儲存",

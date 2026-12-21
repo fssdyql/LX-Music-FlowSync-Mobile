@@ -8,6 +8,11 @@ export function isExtendedDownload(source: LX.OnlineSource, quality: LX.Quality)
 export const listedQuality = (song: LX.Music.MusicInfoOnline, tier: LX.Quality) =>
   song.meta._qualitys?.[tier] != null || !!song.meta.qualitys?.some(q => q.type === tier)
 
+// Both names are used by QQ providers for the same high-resolution format.
+export const isHdTier = (tier: LX.Quality): tier is 'flac24bit' | 'hires' => tier === 'flac24bit' || tier === 'hires'
+export const isTxHd = (song: LX.Music.MusicInfoOnline, tier: LX.Quality) =>
+  song.source === 'tx' && !song.meta.mf && isHdTier(tier)
+
 export const isTxCatalogTier = (song: LX.Music.MusicInfoOnline, tier: LX.Quality) =>
   song.source === 'tx' && !song.meta.mf && ['128k', '320k', 'flac', 'flac24bit', 'hires'].includes(tier) && listedQuality(song, tier)
 

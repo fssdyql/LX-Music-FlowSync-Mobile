@@ -6,6 +6,18 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.1.5] FS Music - 2026-12-21
+
+### QQ 音乐 24-bit 与 Hi-Res 下载
+
+- 修复音源只声明一种名称、两个档位返回同一链接时，FLAC 24-bit 或 Hi-Res 无法选择和下载的问题。旧歌单即使已有普通音质和文件大小，也会补查高解析度信息。
+- 单曲、批量和重试任务都会优先按所选名称取链，再尝试另一种名称。链接失效或文件未通过 24-bit FLAC 校验时，继续检查其他已启用的同平台来源。
+- 关闭「允许降级」时不保存低位深文件；开启后先尝试高解析度来源，全部失败才按原有设置降级。档位可选不代表音源或账号一定能提供对应文件。
+
+### 下载安装
+
+下载 `FS-Music-v0.1.5-arm64-v8a.apk`，可使用 `SHA256SUMS` 校验。不同签名的测试版无法直接覆盖安装，迁移前请备份应用数据和本地歌曲。
+
 ## [0.1.4] FS Music - 2026-12-21
 
 ### QQ 音乐单曲下载
