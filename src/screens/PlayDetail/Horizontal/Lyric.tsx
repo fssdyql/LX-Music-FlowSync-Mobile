@@ -1,16 +1,12 @@
-import { lyricPhase, highlightLine } from '@/fs/lyricPhase'
-import { WordLine } from '@/fs/WordLine'
-import { Pressable } from 'react-native'
-import { memo, useMemo, useEffect, useRef, useCallback } from 'react'
+import { useMemo, useEffect, useRef, useCallback } from 'react'
 import { View, FlatList, type FlatListProps, type NativeSyntheticEvent, type NativeScrollEvent, type LayoutChangeEvent } from 'react-native'
+import { lyricPhase } from '@/fs/lyricPhase'
 // import { useLayout } from '@/utils/hooks'
 import { type Line, useLrcPlay, useLrcSet } from '@/plugins/lyric'
 import { createStyle } from '@/utils/tools'
 // import { useComponentIds } from '@/store/common/hook'
-import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
-import { AnimatedColorText } from '@/components/common/Text'
-import { setSpText } from '@/utils/pixelRatio'
+import LyricLine, { type LineProps, useKaraokeLines } from '../components/LyricLine'
 import playerState from '@/store/player/state'
 import { scrollTo } from '@/utils/scroll'
 import PlayLine, { type PlayLineType } from '../components/PlayLine'
@@ -20,70 +16,11 @@ import PlayLine, { type PlayLineType } from '../components/PlayLine'
 
 type FlatListType = FlatListProps<Line>
 
-interface LineProps {
-  line: Line
-  lineNum: number
-  activeLine: number
-  onLayout: (lineNum: number, height: number, width: number) => void
-}
-const LrcLine = memo(({ line, lineNum, activeLine, onLayout }: LineProps) => {
-  const tapToSeek = useSettingValue('playDetail.tapToSeek')
-  const karaoke = useSettingValue('player.showKaraoke')
-  const theme = useTheme()
-  const lrcFontSize = useSettingValue('playDetail.horizontal.style.lrcFontSize')
-  const textAlign = useSettingValue('playDetail.style.align')
-  const size = lrcFontSize / 10
-  const lineHeight = setSpText(size) * 1.3
-
-  const phase = lyricPhase(lineNum, activeLine)
-  const colors = useMemo(() => {
-    const highlighted = highlightLine(phase, karaoke)
-    return highlighted ? [
-      theme['c-primary'],
-      theme['c-primary-alpha-200'],
-      1,
-    ] as const : [
-      theme['c-350'],
-      theme['c-300'],
-      0.6,
-    ] as const
-  }, [phase, theme, karaoke])
-
-  const handleLayout = ({ nativeEvent }: LayoutChangeEvent) => {
-    onLayout(lineNum, nativeEvent.layout.height, nativeEvent.layout.width)
-  }
-
-  // textBreakStrategy="simple" 用于解决某些设备上字体被截断的问题
-  // https://stackoverflow.com/a/72822360
-  return (
-    <Pressable style={styles.line} onLayout={handleLayout} disabled={!tapToSeek} onPress={() => global.app_event.setProgress(line.time / 1000)}>
-      {karaoke && activeLine === lineNum && playerState.musicInfo.lxlrc ? <WordLine highlight={colors[0]} time={line.time} value={line.text} style={{ fontSize: setSpText(size), ...styles.lineText,
-        textAlign,
-        lineHeight }} /> : (<AnimatedColorText style={{
-        ...styles.lineText,
-        textAlign,
-        lineHeight,
-      }} textBreakStrategy="simple" color={colors[0]} opacity={colors[2]} size={size}>{line.text}</AnimatedColorText>)}
-      {
-        line.extendedLyrics.map((lrc, index) => {
-          return (<AnimatedColorText style={{
-            ...styles.lineTranslationText,
-            textAlign,
-            lineHeight: lineHeight * 0.8,
-          }} textBreakStrategy="simple" key={index} color={colors[1]} opacity={colors[2]} size={size * 0.8}>{lrc}</AnimatedColorText>)
-        })
-      }
-    </Pressable>
-  )
-}, (prevProps, nextProps) => {
-  return prevProps.line === nextProps.line &&
-    prevProps.lineNum === nextProps.lineNum &&
-    lyricPhase(prevProps.lineNum, prevProps.activeLine) === lyricPhase(nextProps.lineNum, nextProps.activeLine)
-})
 const wait = async() => new Promise(resolve => setTimeout(resolve, 100))
 
 export default () => {
   const lyricLines = useLrcSet()
+  const karaoke = useKaraokeLines(lyricLines)
   const { line } = useLrcPlay()
   const flatListRef = useRef<FlatList>(null)
   const playLineRef = useRef<PlayLineType>(null)
@@ -267,7 +204,8 @@ export default () => {
 
   const renderItem: FlatListType['renderItem'] = ({ item, index }) => {
     return (
-      <LrcLine line={item} lineNum={index} activeLine={line} onLayout={handleLineLayout} />
+      <LyricLine line={item} lineNum={index} phase={lyricPhase(index, line)} karaoke={karaoke}
+        fontSizeKey="playDetail.horizontal.style.lrcFontSize" onLayout={handleLineLayout} />
     )
   }
   const getkey: FlatListType['keyExtractor'] = (item, index) => `${index}${item.text}`
@@ -308,25 +246,5 @@ const styles = createStyle({
   },
   space: {
     paddingTop: '100%',
-  },
-  line: {
-    paddingTop: 10,
-    paddingBottom: 10,
-    // opacity: 0,
-  },
-  lineText: {
-    textAlign: 'center',
-    // fontSize: 16,
-    // lineHeight: 20,
-    // paddingTop: 5,
-    // paddingBottom: 5,
-    // opacity: 0,
-  },
-  lineTranslationText: {
-    textAlign: 'center',
-    // fontSize: 13,
-    // lineHeight: 17,
-    paddingTop: 5,
-    // paddingBottom: 5,
   },
 })

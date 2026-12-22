@@ -16,13 +16,13 @@
 
 FS Music（LX Music FlowSync Mobile）是 [LX Music 移动版](https://github.com/lyswhut/lx-music-mobile) 的第三方增强版，也是 [LX Music BLive 桌面版](https://github.com/fssdyql/LX-music-BLive-desktop) 的姊妹项目。移动版沿用落雪原有的列表、搜索和播放界面，把桌面版的音源管理、曲库浏览、播放记录和音效等功能带到手机上。直播间点歌与 OBS 挂件请使用桌面版。
 
-当前版本：**FS Music v0.1.5**，基于上游 **LX Music 移动版 v1.9.4**。[完整更新记录](./CHANGELOG.md) · [使用问题](https://github.com/fssdyql/LX-Music-FlowSync-Mobile/issues) · [源码构建](./doc/BUILD.md)
+当前版本：**FS Music v0.1.6**，基于上游 **LX Music 移动版 v1.9.4**。[完整更新记录](./CHANGELOG.md) · [使用问题](https://github.com/fssdyql/LX-Music-FlowSync-Mobile/issues) · [源码构建](./doc/BUILD.md)
 
 > **本软件免费开源。** 请从本仓库的 Releases 下载。软件不附带第三方音源、插件、账号或音乐文件。
 
 ## 📥 下载安装
 
-前往 [Releases 发布页](https://github.com/fssdyql/LX-Music-FlowSync-Mobile/releases)，在对应版本的 **Assets** 中下载 `FS-Music-v0.1.5-arm64-v8a.apk`。目前仅提供 Android **arm64-v8a** 安装包。`SHA256SUMS` 用于校验下载文件，`Source code` 是源码。
+前往 [Releases 发布页](https://github.com/fssdyql/LX-Music-FlowSync-Mobile/releases)，在对应版本的 **Assets** 中下载 `FS-Music-v0.1.6-arm64-v8a.apk`。目前仅提供 Android **arm64-v8a** 安装包。`SHA256SUMS` 用于校验下载文件，`Source code` 是源码。
 
 FS Music 使用独立包名 `io.github.fssdyql.fsmusic`，可以和原版同时安装。两个应用的数据相互独立。升级时需使用相同签名；从不同签名的测试版迁移前，先备份数据和本地歌曲，并确认记得备份口令。
 
@@ -91,7 +91,8 @@ FS Music 使用独立包名 `io.github.fssdyql.fsmusic`，可以和原版同时�
 ### 🎤 逐字歌词与桌面歌词
 
 - 支持卡拉 OK 逐字显示，可分别控制翻译、罗马音和点击歌词调整进度。横屏、竖屏播放页与桌面歌词均支持逐字歌词。
-- 开启卡拉 OK 后，已唱完的行和当前行已唱出的字使用原版当前行的主题色与亮度，未唱部分保持灰色。没有逐字时间信息时按普通歌词显示。
+- 在横屏、竖屏播放页，只有开启「显示卡拉OK歌词」且歌曲有匹配的逐字时间时，已唱完的行和当前行已唱出的字才会保持原版当前行的主题色与亮度。关闭此选项或没有匹配的逐字时间时，按普通歌词显示，只高亮当前行。
+- 逐字歌词换行时，新行未唱的字从后续行的灰色平滑过渡到当前行的灰色。暗色主题下，当前行未唱的字比后续行略亮，已唱部分的亮度不变。
 
 ### 🔒 全量备份与恢复
 

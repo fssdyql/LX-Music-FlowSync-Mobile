@@ -15,13 +15,32 @@ export function parseWords(input: string) {
   }
   return lines
 }
-let previous = ''
-let cache = new Map<number, Word[]>()
-export function getWords(raw: string, time: number, text: string) {
-  if (raw !== previous) { cache = parseWords(raw); previous = raw }
-  const direct = cache.get(time)
-  if (direct) return direct
-  for (const [at, words] of cache) {
-    if (Math.abs(time - at) < 250 && words.map(w => w.text).join('').trim() === text.trim()) return words
+
+// 逐字数据可能只有普通 LRC、标签，或与当前显示的歌词不匹配。
+export function matchKaraokeLines(enabled: boolean, raw: string | null, lines: ReadonlyArray<{ time: number, text: string }>) {
+  if (!enabled || !raw || !lines.length) return null
+  const byText = new Map<string, Array<{ time: number, words: Word[] }>>()
+  for (const [time, words] of parseWords(raw)) {
+    const text = words.map(word => word.text).join('').trim()
+    if (!text) continue
+    const rows = byText.get(text)
+    if (rows) rows.push({ time, words })
+    else byText.set(text, [{ time, words }])
   }
+
+  const matches = new Map<number, Word[]>()
+  for (const [index, line] of lines.entries()) {
+    const candidates = byText.get(line.text.trim())
+    if (!candidates) continue
+    // 保留原来的时间容差，重复歌词优先取时间最接近的一行。
+    let nearest = 250
+    for (const row of candidates) {
+      const distance = Math.abs(line.time - row.time)
+      if (distance >= nearest) continue
+      matches.set(index, row.words)
+      if (!distance) break
+      nearest = distance
+    }
+  }
+  return matches.size ? matches : null
 }

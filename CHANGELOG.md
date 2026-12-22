@@ -6,6 +6,18 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.1.6] FS Music - 2026-12-22
+
+### 播放页歌词
+
+- 修复开启「显示卡拉OK歌词」后，普通歌词已唱完的行仍然高亮的问题。只有歌曲提供匹配的逐字时间时，才保留已唱行的高亮；否则只高亮当前行。
+- 横屏和竖屏的逐字歌词换行时，新行未唱的字会从后续行的灰色平滑过渡到当前行的灰色。首字仍按歌词时间开始高亮，不必等过渡结束。
+- 调淡暗色主题下当前行未唱部分的灰色，已唱部分的主题色与亮度、后续行的颜色保持不变。
+
+### 下载安装
+
+下载 `FS-Music-v0.1.6-arm64-v8a.apk`，可使用 `SHA256SUMS` 校验。不同签名的测试版无法直接覆盖安装，迁移前请备份应用数据和本地歌曲。
+
 ## [0.1.5] FS Music - 2026-12-21
 
 ### QQ 音乐 24-bit 与 Hi-Res 下载
