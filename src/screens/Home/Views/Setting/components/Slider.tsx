@@ -9,7 +9,7 @@ export type {
   SliderProps,
 }
 
-export default memo(({ value, minimumValue, maximumValue, onSlidingStart, onSlidingComplete, onValueChange, step }: SliderProps) => {
+export default memo(({ value, minimumValue, maximumValue, onSlidingStart, onSlidingComplete, onValueChange, step, disabled, accessibilityLabel }: SliderProps) => {
   const theme = useTheme()
 
   return (
@@ -25,6 +25,8 @@ export default memo(({ value, minimumValue, maximumValue, onSlidingStart, onSlid
       onSlidingComplete={onSlidingComplete}
       onValueChange={onValueChange}
       step={step}
+      disabled={disabled}
+      accessibilityLabel={accessibilityLabel}
     />
   )
 })

@@ -7,6 +7,7 @@ import {
   getPlayerLyric as getStoreLyric,
 } from '@/utils/data'
 import { langS2T, toNewMusicInfo, toOldMusicInfo } from '@/utils'
+import { normalizeLyricTimes } from '@/utils/lrcTools'
 import settingState from '@/store/setting/state'
 import { requestMsg } from '@/utils/message'
 import BackgroundTimer from 'react-native-background-timer'
@@ -76,50 +77,21 @@ export const getOtherSource = async(musicInfo: LX.Music.MusicInfo | LX.Download.
 }
 
 
-export const buildLyricInfo = async(lyricInfo: MakeOptional<LX.Player.LyricInfo, 'rawlrcInfo'>): Promise<LX.Player.LyricInfo> => {
-  if (!settingState.setting['player.isS2t']) {
-    // @ts-expect-error
-    if (lyricInfo.rawlrcInfo) return lyricInfo
-    return { ...lyricInfo, rawlrcInfo: { ...lyricInfo } }
+const prepareLyrics = (data: LX.Music.LyricInfo): LX.Music.LyricInfo => {
+  const info = normalizeLyricTimes(data)
+  if (!settingState.setting['player.isS2t']) return info
+  return {
+    lyric: langS2T(info.lyric),
+    tlyric: langS2T(info.tlyric ?? ''),
+    rlyric: langS2T(info.rlyric ?? ''),
+    lxlyric: langS2T(info.lxlyric ?? ''),
   }
+}
 
-  if (settingState.setting['player.isS2t']) {
-    const tasks = [
-      lyricInfo.lyric ? langS2T(lyricInfo.lyric) : Promise.resolve(''),
-      lyricInfo.tlyric ? langS2T(lyricInfo.tlyric) : Promise.resolve(''),
-      lyricInfo.rlyric ? langS2T(lyricInfo.rlyric) : Promise.resolve(''),
-      lyricInfo.lxlyric ? langS2T(lyricInfo.lxlyric) : Promise.resolve(''),
-    ]
-    if (lyricInfo.rawlrcInfo) {
-      tasks.push(lyricInfo.lyric ? langS2T(lyricInfo.lyric) : Promise.resolve(''))
-      tasks.push(lyricInfo.tlyric ? langS2T(lyricInfo.tlyric) : Promise.resolve(''))
-      tasks.push(lyricInfo.rlyric ? langS2T(lyricInfo.rlyric) : Promise.resolve(''))
-      tasks.push(lyricInfo.lxlyric ? langS2T(lyricInfo.lxlyric) : Promise.resolve(''))
-    }
-    return Promise.all(tasks).then(([lyric, tlyric, rlyric, lxlyric, lyric_raw, tlyric_raw, rlyric_raw, lxlyric_raw]) => {
-      const rawlrcInfo = lyric_raw ? {
-        lyric: lyric_raw,
-        tlyric: tlyric_raw,
-        rlyric: rlyric_raw,
-        lxlyric: lxlyric_raw,
-      } : {
-        lyric,
-        tlyric,
-        rlyric,
-        lxlyric,
-      }
-      return {
-        lyric,
-        tlyric,
-        rlyric,
-        lxlyric,
-        rawlrcInfo,
-      }
-    })
-  }
-
-  // @ts-expect-error
-  return lyricInfo.rawlrcInfo ? lyricInfo : { ...lyricInfo, rawlrcInfo: { ...lyricInfo } }
+export const buildLyricInfo = async({ rawlrcInfo, ...data }: MakeOptional<LX.Player.LyricInfo, 'rawlrcInfo'>): Promise<LX.Player.LyricInfo> => {
+  // Cached edits and the original used for downloads can have different timestamps.
+  const info = prepareLyrics(data)
+  return { ...info, rawlrcInfo: rawlrcInfo ? prepareLyrics(rawlrcInfo) : info }
 }
 
 export const getCachedLyricInfo = async(musicInfo: LX.Music.MusicInfo): Promise<LX.Player.LyricInfo | null> => {

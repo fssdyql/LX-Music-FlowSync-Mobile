@@ -5,16 +5,68 @@ const path = require('node:path')
 const vm = require('node:vm')
 const ts = require('typescript')
 
-function load(file) {
-  const source = fs.readFileSync(path.resolve(__dirname, '../src', file + '.ts'), 'utf8')
+function load(file, deps = {}) {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src', file.endsWith('.js') ? file : file + '.ts'), 'utf8')
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } })
   const exports = {}
-  vm.runInNewContext(outputText, { exports })
+  vm.runInNewContext(outputText, { exports, Buffer, require: name => deps[name] || {} })
   return exports
 }
 
 const { matchKaraokeLines } = load('fs/words')
 const { lyricPhase, highlightLine, wordColorRange } = load('fs/lyricPhase')
+
+test('QQ colon timestamps survive parsing, cached playback and lyric export with exact milliseconds', async () => {
+  const { default: Lyric } = await import('lrc-file-parser')
+  const tools = load('utils/lrcTools')
+  const tx = load('utils/musicSdk/tx/lyric.js', {
+    '../../lrcTools': tools, './qrcDecode': { decodeQrc: async text => text },
+  }).default
+  const { buildLyricInfo } = load('core/music/utils', {
+    '@/utils/lrcTools': tools, '@/store/setting/state': { default: { setting: {} } },
+  })
+  const { makeLyrics } = load('fs/downloadLyrics', { buffer: require('node:buffer') })
+  const { parseLyric } = load('core/music/local')
+  // 003qrRA03ycUqS: include the blank line and repeated text, without a network request.
+  const stamps = [
+    '00:00:00', '00:17:27', '00:20:72', '00:24:53', '00:27:83', '00:31:27', '00:35:02', '00:38:48',
+    '00:42:39', '00:46:06', '00:49:18', '00:52:48', '00:56:25', '01:00:28', '01:03:45', '01:06:87',
+    '01:10:86', '01:14:53', '01:17:59', '01:21:16', '01:25:15', '01:28:68', '01:31:85', '01:35:26',
+    '01:39:46', '01:42:80', '01:46:00', '01:49:53', '01:53:50', '01:57:14', '02:00:30', '02:03:67',
+  ]
+  const expected = [0, 17270, 20720, 24530, 27830, 31270, 35020, 38480, 42390, 46060, 49180, 52480, 56250,
+    60280, 63450, 66870, 70860, 74530, 77590, 81160, 85150, 88680, 91850, 95260, 99460, 102800, 106000,
+    109530, 113500, 117140, 120300, 123670]
+  const text = stamps.map((stamp, i) => (i === 22 ? '\r\n' : '') + `[${stamp}]行${i % 4}`).join('\r\n')
+  const online = await tx.parseLyric(text, '[00:01.00]intro\n[00:17.27]译', '[00:17:270]roma')
+  const cached = await buildLyricInfo({ lyric: text, rawlrcInfo: { lyric: text } })
+  const exported = makeLyrics(cached.rawlrcInfo, false, true)
+  assert.ok(exported.includes('[00:17.270]行1'))
+  const packed = '[awlrc:lrc:' + Buffer.from(text).toString('base64') + ']'
+  assert.equal((await buildLyricInfo(parseLyric(packed))).lyric, cached.lyric)
+  for (const lyric of [online.lyric, cached.lyric, exported, parseLyric(exported).lyric]) {
+    const { lines } = new Lyric({ lyric, extendedLyrics: [online.tlyric, online.rlyric] })
+    assert.deepEqual(lines.map(row => row.time), expected)
+    assert.deepEqual(lines[1].extendedLyrics, ['译', 'roma'])
+    assert.deepEqual(lines.map(row => row.text), stamps.map((_, i) => '行' + i % 4))
+  }
+})
+
+test('only leading LRC tags are normalized, with shared precision for mixed and word-timed tracks', async () => {
+  const { normalizeLyricTimes } = load('utils/lrcTools')
+  const standard = { lyric: '[01:02:03.45]hour\n[00:17.27]text [01:02:03]\n[12345,678]word(12345,678)' }
+  assert.equal(normalizeLyricTimes(standard), standard)
+  const original = { lyric: '[offset:-50]\n  [00:01.20][00:17:27]春 [01:22:33]\n[01:31:085]秋',
+    tlyric: '[00:17.27]spring', rlyric: '[00:17:27]haru', lxlyric: '[00:17:27]<0,350>春' }
+  const info = normalizeLyricTimes(original)
+  assert.equal(info.lyric, '[offset:-50]\n  [00:01.200][00:17.270]春 [01:22:33]\n[01:31.085]秋')
+  assert.equal(info.lxlyric, '[00:17.270]<0,350>春')
+  assert.equal(normalizeLyricTimes(info), info)
+  const { default: Lyric } = await import('lrc-file-parser')
+  const { lines } = new Lyric({ lyric: info.lyric, extendedLyrics: [info.tlyric, info.rlyric] })
+  assert.deepEqual(lines.map(row => row.time), [1200, 17270, 91085])
+  assert.deepEqual(lines[1].extendedLyrics, ['spring', 'haru'])
+})
 
 test('only enabled karaoke with matching word timings keeps completed lyrics highlighted', () => {
   const lines = [{ time: 500, text: '前奏' }, { time: 1200, text: '春天' }, { time: 3400, text: '春天' }]

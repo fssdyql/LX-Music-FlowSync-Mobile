@@ -134,10 +134,10 @@ export const getPicUrl = async({ musicInfo, listId, isRefresh, skipFilePic, onTo
 
 export const parseLyric = (lrc: string): LX.Music.LyricInfo => {
   const verifyAwlrc = (lrc: string) => {
-    return /(?:^|\s*)\[\d+:\d+(?:\.\d+)]<\d+,\d+>.+$/m.test(lrc)
+    return /(?:^|\s*)\[\d+:\d+[.:]\d+]<\d+,\d+>.+$/m.test(lrc)
   }
   const verifylrc = (lrc: string) => {
-    return /(?:^|\s*)\[\d+:\d+(?:\.\d+)].+$/m.test(lrc)
+    return /(?:^|\s*)\[\d+:\d+[.:]\d+].+$/m.test(lrc)
   }
   const lrcTags = {
     awlrc: {

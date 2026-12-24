@@ -11,8 +11,15 @@ import { getMusicUrl, getLyricInfo } from '@/core/music'
 import { isExtendedDownload, isTxHd, qualityOrder } from '@/core/engines/strategy'
 import { makeLyrics } from './downloadLyrics'
 
+export const downloadConcurrency = { min: 1, max: 12, default: 3 } as const
+function normalizeConcurrency(value: number) {
+  const { min, max } = downloadConcurrency
+  return Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : downloadConcurrency.default
+}
+
 export interface DownloadFolder { uri: string, name: string }
 export interface DownloadOptions {
+  maxConcurrent: number
   folder?: DownloadFolder
   quality: LX.Quality
   sidecar: boolean
@@ -31,7 +38,7 @@ export interface Task extends Partial<FileDetails> {
   lyricUri?: string
   id: string
   song: LX.Music.MusicInfoOnline
-  options: DownloadOptions
+  options: Omit<DownloadOptions, 'maxConcurrent'>
   state: State
   progress: number
   audio?: string
@@ -47,13 +54,23 @@ const native = NativeModules.FsDocuments as {
 const queueKey = 'fs.download.queue.1'
 const optionsKey = 'fs.download.options.1'
 const listeners = new Set<() => void>()
-const defaults: DownloadOptions = { quality: '320k', embed: true, embedCover: false, sidecar: true, translation: true, roma: true, awlrc: true, artistFirst: true, allowFallback: false }
+const defaults: DownloadOptions = {
+  maxConcurrent: downloadConcurrency.default,
+  quality: '320k',
+  embed: true,
+  embedCover: false,
+  sidecar: true,
+  translation: true,
+  roma: true,
+  awlrc: true,
+  artistFirst: true,
+  allowFallback: false,
+}
 let options = defaults
 let queue: Task[] = []
 let ready: Promise<void> | undefined
-let active: Task | null = null
-let cancelDav: (() => void) | null = null
-let job: number | null = null
+interface Transfer { cancel?: () => void }
+const active = new Map<Task, Transfer>()
 let writes = Promise.resolve()
 export const snapshot = () => queue.map(row => ({ ...row }))
 export function subscribe(fn: () => void) {
@@ -72,7 +89,7 @@ export async function initDownloads() {
   if (!ready) {
     ready = Promise.all([getData<Task[]>(queueKey), getData<DownloadOptions>(optionsKey)]).then(([list, prefs]) => {
       if (prefs && qualityOrder.includes(prefs.quality)) {
-        options = { ...defaults, ...prefs, roma: prefs.roma ?? prefs.awlrc ?? defaults.roma }
+        options = { ...defaults, ...prefs, maxConcurrent: normalizeConcurrency(prefs.maxConcurrent), roma: prefs.roma ?? prefs.awlrc ?? defaults.roma }
       }
       queue = (Array.isArray(list) ? list : []).filter(row => row?.id && row.song?.id && row.options).map(row => {
         if (['waiting', 'publishing', 'active'].includes(row.state)) row.state = 'stopped'
@@ -85,12 +102,16 @@ export async function initDownloads() {
   return options
 }
 export const flushDownloads = async() => { await ready; await writes }
-export const hasDownloads = () => !!active || queue.some(item => item.state === 'waiting')
+export const hasDownloads = () => active.size > 0 || queue.some(item => item.state === 'waiting')
 export async function saveOptions(value: DownloadOptions) {
   await initDownloads()
-  await saveData(optionsKey, value)
-  options = { ...value }
-  emit(false)
+  const next = { ...value, maxConcurrent: normalizeConcurrency(value.maxConcurrent) }
+  await saveData(optionsKey, next)
+  const increased = next.maxConcurrent > options.maxConcurrent
+  options = next
+  // Lowering the limit never interrupts an existing transfer.
+  if (increased && queue.some(item => item.state === 'waiting')) drain()
+  else emit(false)
 }
 export const currentFolder = () => options.folder
 export const chooseFolder = async(folder: DownloadFolder | undefined, oem: boolean) => native.chooseDownloadTree(folder?.uri ?? '', oem)
@@ -106,16 +127,15 @@ export async function enqueueMany(songs: readonly LX.Music.MusicInfoOnline[], va
   if (!await canWrite(value.folder)) return 'fs_dl_permission' as const
   const pending = new Set(queue.filter(q => ['waiting', 'active', 'publishing'].includes(q.state)).map(q => q.song.id))
   const added: Task[] = []
+  const { maxConcurrent, ...taskOptions } = value
   for (const song of songs) {
     if (pending.has(song.id)) continue
     pending.add(song.id)
-    added.push({ id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), song, options: { ...value }, state: 'waiting', progress: 0 })
+    added.push({ id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), song, options: { ...taskOptions }, state: 'waiting', progress: 0 })
   }
   if (!added.length) return 'fs_dl_duplicate' as const
-  const immediate = songs.length === 1 && !hasDownloads()
   queue.unshift(...added.reverse())
-  emit()
-  void drain(immediate ? request : undefined)
+  drain(songs.length === 1 && request ? { item: added[0], request } : undefined)
   return 'fs_dl_queued' as const
 }
 
@@ -125,10 +145,7 @@ export function cancel(id: string) {
   const task = queue.find(q => q.id === id)
   if (!task || !['waiting', 'active'].includes(task.state)) return
   task.state = 'stopped'
-  if (active === task) {
-    if (cancelDav) cancelDav()
-    else if (job != null) stopDownload(job)
-  }
+  active.get(task)?.cancel?.()
   emit()
 }
 async function scheduleRetry(id?: string) {
@@ -138,7 +155,7 @@ async function scheduleRetry(id?: string) {
   let count = 0
   const running = new Set(queue.filter(item => ['waiting', 'active', 'publishing'].includes(item.state)).map(item => item.song.id))
   for (const task of queue) {
-    if (task === active || running.has(task.song.id)) continue
+    if (active.has(task) || running.has(task.song.id)) continue
     if (id ? task.id !== id || !['failed', 'stopped'].includes(task.state) : task.state !== 'failed') continue
     task.options = { ...task.options, folder }
     task.state = 'waiting'
@@ -148,21 +165,23 @@ async function scheduleRetry(id?: string) {
     running.add(task.song.id)
     count++
   }
-  if (count) { emit(); void drain() }
+  if (count) drain()
   return count
 }
 export const retryFailed = async() => scheduleRetry()
 export const retry = async(id: string) => scheduleRetry(id)
 export function remove(id?: string) {
-  queue = queue.filter(q => q === active || ['waiting', 'active', 'publishing'].includes(q.state) || (id ? q.id !== id : !['done', 'partial'].includes(q.state)))
+  queue = queue.filter(q => active.has(q) || ['waiting', 'active', 'publishing'].includes(q.state) || (id ? q.id !== id : !['done', 'partial'].includes(q.state)))
   emit()
 }
 const pathFor = (id: string) => temporaryDirectoryPath + '/fsdl-' + id + '.part'
-async function transferAudio(item: Task, url: string, path: string) {
+async function transferAudio(item: Task, transfer: Transfer, url: string, path: string) {
   const song = item.song
   const onProgress = ({ bytesWritten, contentLength }: { bytesWritten: number, contentLength: number }) => {
-    if (active !== item || item.state !== 'active') return
-    item.progress = contentLength > 0 ? Math.min(99, Math.round(bytesWritten / contentLength * 100)) : 0
+    if (active.get(item) !== transfer || item.state !== 'active') return
+    const progress = contentLength > 0 ? Math.min(99, Math.round(bytesWritten / contentLength * 100)) : 0
+    if (item.progress === progress) return
+    item.progress = progress
     emit(false)
   }
   const davId = davInstance(song.meta?.mf, url)
@@ -171,41 +190,53 @@ async function transferAudio(item: Task, url: string, path: string) {
     const subscription = DeviceEventEmitter.addListener('fsDavProgress', (event: { job: string, bytesWritten: number, contentLength: number }) => {
       if (event.job === item.id) onProgress(event)
     })
-    cancelDav = () => NativeModules.UserApiModule.davCancel(davId, 'download:' + item.id)
+    transfer.cancel = () => NativeModules.UserApiModule.davCancel(davId, 'download:' + item.id)
     try {
       const bytesWritten: number = await NativeModules.UserApiModule.davDownload(davId, item.id, url)
       response = { statusCode: 200, bytesWritten }
     } finally {
       subscription.remove()
-      cancelDav = null
+      transfer.cancel = undefined
     }
   } else {
     const request = downloadFile(url, path, {
       connectionTimeout: 20000, readTimeout: 45000, progressInterval: 350, progress: onProgress,
     })
-    job = request.jobId
-    response = await request.promise
+    transfer.cancel = () => { stopDownload(request.jobId) }
+    try {
+      response = await request.promise
+    } finally {
+      transfer.cancel = undefined
+    }
   }
-  job = null
   if (item.state === 'stopped') return
   if (response.statusCode < 200 || response.statusCode >= 300 || !response.bytesWritten) throw Error('Download failed')
   return native.identify(path)
 }
 
-async function drain(request: DownloadRequest = requestMusicUrl): Promise<void> {
-  if (active) return
-  const item = queue.slice().reverse().find(q => q.state === 'waiting')
-  if (!item) return
-  active = item
-  item.state = 'active'
+function drain(immediate?: { item: Task, request: DownloadRequest }) {
+  // New tasks are prepended. Reserve slots oldest first, then persist one snapshot.
+  for (let i = queue.length - 1; i >= 0 && active.size < options.maxConcurrent; i--) {
+    const item = queue[i]
+    if (item.state !== 'waiting') continue
+    const transfer: Transfer = {}
+    active.set(item, transfer)
+    item.state = 'active'
+    void run(item, transfer, item === immediate?.item ? immediate.request : requestMusicUrl)
+  }
   emit()
+}
+
+async function run(item: Task, transfer: Transfer, request: DownloadRequest) {
   let path = pathFor(item.id)
   const stopped = () => item.state === 'stopped'
   const { song, options: opts } = item
   try {
     const hd = isTxHd(song, opts.quality)
     const details = hd ? requestDownloadDetails(song) : undefined
+    transfer.cancel = details?.cancel
     const track = details ? await details.promise : song
+    transfer.cancel = undefined
     if (stopped()) return
     const attempts = hd ? txHdAttempts(track, opts.quality, () => !stopped()) : undefined
     let hdError: Task['reason'] = 'fs_dl_hd_missing'
@@ -229,7 +260,7 @@ async function drain(request: DownloadRequest = requestMusicUrl): Promise<void> 
         throw Error('Unavailable quality')
       }
       try {
-        const identified = await transferAudio(item, url, path)
+        const identified = await transferAudio(item, transfer, url, path)
         if (!identified) return
         path = identified
         const stats = await native.audioStats(path)
@@ -246,7 +277,6 @@ async function drain(request: DownloadRequest = requestMusicUrl): Promise<void> 
         break
       } catch (err) {
         if (!attempts || !exact || !attempts.active()) throw err
-        job = null
         if (hdError !== 'fs_dl_hd_mismatch') hdError = 'fs_dl_bad_file'
         attempts.reject(exact)
         await unlink(path).catch(() => {})
@@ -293,10 +323,8 @@ async function drain(request: DownloadRequest = requestMusicUrl): Promise<void> 
       if ((e as { code?: string })?.code === 'E_AUDIO') item.reason = 'fs_dl_bad_file'
     }
   } finally {
-    job = null
     await unlink(path).catch(() => {})
-    if (active === item) active = null
-    emit()
-    void drain()
+    active.delete(item)
+    drain()
   }
 }

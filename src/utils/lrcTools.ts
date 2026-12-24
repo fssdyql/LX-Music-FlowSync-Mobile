@@ -1,3 +1,20 @@
+// Both the player and the desktop lyric parser select one precision per song.
+// QQ also supplies [mm:ss:cc]; align all tracks to milliseconds for these songs.
+const colonTime = /^[^\S\r\n]*(?:\[[\d:.]+\])*\[\d{1,3}:\d{1,2}:\d{1,3}\]/m
+const normalizeTimeFields = (text: string) => text.replace(/^[^\S\r\n]*(?:\[[\d:.]+\])+/gm, fields =>
+  fields.replace(/\[(\d{1,3}:\d{1,2})[.:](\d{1,3})\]/g, (_, time: string, fraction: string) => `[${time}.${fraction.padEnd(3, '0')}]`))
+
+export const normalizeLyricTimes = (info: LX.Music.LyricInfo): LX.Music.LyricInfo => {
+  const { lyric, tlyric, rlyric, lxlyric } = info
+  if (![lyric, tlyric, rlyric, lxlyric].some(text => text && colonTime.test(text))) return info
+  return {
+    lyric: normalizeTimeFields(lyric),
+    tlyric: tlyric && normalizeTimeFields(tlyric),
+    rlyric: rlyric && normalizeTimeFields(rlyric),
+    lxlyric: lxlyric && normalizeTimeFields(lxlyric),
+  }
+}
+
 const timeFieldExp = /^(?:\[[\d:.]+\])+/g
 const timeExp = /\d{1,3}(:\d{1,3}){0,2}(?:\.\d{1,3})/g
 

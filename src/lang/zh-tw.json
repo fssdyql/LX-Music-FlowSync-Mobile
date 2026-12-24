@@ -221,6 +221,7 @@
   "fs_dl_unconfirmed": "未確認",
   "fs_dl_verify_later": "下載時驗證",
   "fs_dl_quality": "下載音質",
+  "fs_dl_max_concurrent": "最大並行下載數",
   "fs_dl_dir": "儲存目錄",
   "fs_dl_queued": "已加入下載列表",
   "fs_dl_permission": "沒有儲存權限，無法儲存",

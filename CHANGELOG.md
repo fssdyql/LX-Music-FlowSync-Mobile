@@ -6,6 +6,22 @@ Project versioning adheres to [Semantic Versioning](http://semver.org/).
 Commit convention is based on [Conventional Commits](http://conventionalcommits.org).
 Change log format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.1.7] FS Music - 2026-12-24
+
+### 并发下载
+
+- 在下载列表右上角点齿轮，或进入「设置 → 播放设置 → 下载偏好」，拖动「最大并发数」滑块即可设置同时下载的歌曲数。范围为 **1–12 首**，默认 **3 首**，保存后重启仍生效。
+- 调高上限时按排队顺序启动更多任务；调低上限时让已开始的下载继续完成。普通下载和 WebDAV 下载分别记录进度，取消或重试单首歌曲不会影响其他任务。
+
+### 歌词解析
+
+- 修复部分 QQ 音乐歌曲使用双冒号时间戳时整首歌词不显示的问题。例如 `[00:17:27]` 现在会在第 17.27 秒显示，跨分钟和重复歌词也能正确定位。
+- 播放页、桌面歌词和下载保存的歌词使用统一时间格式。兼容已有缓存，并改善翻译、罗马音与原文的时间对齐。
+
+### 下载安装
+
+下载 `FS-Music-v0.1.7-arm64-v8a.apk`，可使用 `SHA256SUMS` 校验。不同签名的测试版无法直接覆盖安装，迁移前请备份应用数据和本地歌曲。
+
 ## [0.1.6] FS Music - 2026-12-22
 
 ### 播放页歌词

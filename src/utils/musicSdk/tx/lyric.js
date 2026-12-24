@@ -1,4 +1,5 @@
 import { httpFetch } from '../../request'
+import { normalizeLyricTimes } from '../../lrcTools'
 import getMusicInfo from './musicInfo'
 import { decodeQrc } from './qrcDecode'
 
@@ -79,7 +80,7 @@ const parseTools = {
   parseRlyric(lrc) {
     lrc = lrc.trim()
     lrc = lrc.replace(/\r/g, '')
-    if (!lrc) return { lyric: '', lxlyric: '' }
+    if (!lrc) return ''
     const lines = lrc.split('\n')
 
     const lrcLines = []
@@ -87,7 +88,10 @@ const parseTools = {
     for (let line of lines) {
       line = line.trim()
       let result = this.rxps.lineTime.exec(line)
-      if (!result) continue
+      if (!result) {
+        if (this.rxps.lineTime2.test(line)) lrcLines.push(line)
+        continue
+      }
 
       const startMsTime = parseInt(result[1])
       const startTimeStr = this.msFormat(startMsTime)
@@ -104,97 +108,42 @@ const parseTools = {
   },
   getIntv(interval) {
     if (!interval) return 0
-    if (!interval.includes('.')) interval += '.0'
-    let arr = interval.split(/:|\./)
-    while (arr.length < 3) arr.unshift('0')
-    const [m, s, ms] = arr
-    return parseInt(m) * 3600000 + parseInt(s) * 1000 + parseInt(ms)
+    const [clock, fraction = ''] = interval.split('.')
+    const seconds = clock.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+    return seconds * 1000 + Number(fraction.padEnd(3, '0').slice(0, 3))
   },
-  fixRlrcTimeTag(rlrc, lrc) {
-    // console.log(lrc)
-    // console.log(rlrc)
-    const rlrcLines = rlrc.split('\n')
-    let lrcLines = lrc.split('\n')
-    // let temp = []
-    let newLrc = []
-    rlrcLines.forEach((line) => {
-      const result = this.rxps.lineTime2.exec(line)
-      if (!result) return
-      const words = line.replace(this.rxps.lineTime2, '')
-      if (!words.trim()) return
-      const t1 = this.getIntv(result[1])
-
-      while (lrcLines.length) {
-        const lrcLine = lrcLines.shift()
-        const lrcLineResult = this.rxps.lineTime2.exec(lrcLine)
-        if (!lrcLineResult) continue
-        const t2 = this.getIntv(lrcLineResult[1])
-        if (Math.abs(t1 - t2) < 100) {
-          newLrc.push(line.replace(this.rxps.lineTime2, lrcLineResult[0]))
-          break
-        }
-        // temp.push(line)
+  alignTimeTags(extra, lrc) {
+    const lines = lrc.split('\n')
+    const aligned = []
+    let index = 0
+    for (const line of extra.split('\n')) {
+      const tag = this.rxps.lineTime2.exec(line)
+      if (!tag) continue
+      const words = line.slice(tag[0].length)
+      if (!words.trim()) continue
+      const time = this.getIntv(tag[1])
+      while (index < lines.length) {
+        const target = this.rxps.lineTime2.exec(lines[index])
+        if (!target) { index++; continue }
+        const delta = this.getIntv(target[1]) - time
+        // An unmatched early translation must not consume later lyric lines.
+        if (delta >= 100) break
+        index++
+        if (delta <= -100) continue
+        aligned.push(target[0] + words)
+        break
       }
-      // lrcLines = [...temp, ...lrcLines]
-      // temp = []
-    })
-    return newLrc.join('\n')
-  },
-  fixTlrcTimeTag(tlrc, lrc) {
-    // console.log(lrc)
-    // console.log(tlrc)
-    const tlrcLines = tlrc.split('\n')
-    let lrcLines = lrc.split('\n')
-    // let temp = []
-    let newLrc = []
-    tlrcLines.forEach((line) => {
-      const result = this.rxps.lineTime2.exec(line)
-      if (!result) return
-      const words = line.replace(this.rxps.lineTime2, '')
-      if (!words.trim()) return
-      let time = result[1]
-      if (time.includes('.')) {
-        time += ''.padStart(3 - time.split('.')[1].length, '0')
-      }
-      const t1 = this.getIntv(time)
-
-      while (lrcLines.length) {
-        const lrcLine = lrcLines.shift()
-        const lrcLineResult = this.rxps.lineTime2.exec(lrcLine)
-        if (!lrcLineResult) continue
-        const t2 = this.getIntv(lrcLineResult[1])
-        if (Math.abs(t1 - t2) < 100) {
-          newLrc.push(line.replace(this.rxps.lineTime2, lrcLineResult[0]))
-          break
-        }
-        // temp.push(line)
-      }
-      // lrcLines = [...temp, ...lrcLines]
-      // temp = []
-    })
-    return newLrc.join('\n')
+    }
+    return aligned.join('\n')
   },
   parse(lrc, tlrc, rlrc) {
-    const info = {
-      lyric: '',
-      tlyric: '',
-      rlyric: '',
-      lxlyric: '',
-    }
-    if (lrc) {
-      let { lyric, lxlyric } = this.parseLyric(this.removeTag(lrc))
-      info.lyric = lyric
-      info.lxlyric = lxlyric
-      // console.log(lyric)
-      // console.log(lxlyric)
-    }
-    if (rlrc) info.rlyric = this.fixRlrcTimeTag(this.parseRlyric(this.removeTag(rlrc)), info.lyric)
-    if (tlrc) info.tlyric = this.fixTlrcTimeTag(tlrc, info.lyric)
-    // console.log(info.lxlyric)
-    // console.log(info.lyric)
-    // console.log(info.tlyric)
-    // console.log(info.rlyric)
-
+    const info = normalizeLyricTimes({
+      ...this.parseLyric(this.removeTag(lrc || '')),
+      tlyric: tlrc || '',
+      rlyric: rlrc ? this.parseRlyric(this.removeTag(rlrc)) : '',
+    })
+    if (info.rlyric) info.rlyric = this.alignTimeTags(info.rlyric, info.lyric)
+    if (info.tlyric) info.tlyric = this.alignTimeTags(info.tlyric, info.lyric)
     return info
   },
 }

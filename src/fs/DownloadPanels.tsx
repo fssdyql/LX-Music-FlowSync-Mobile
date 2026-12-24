@@ -3,6 +3,7 @@ import { Alert, ScrollView, TouchableOpacity, View } from 'react-native'
 import Dialog, { type DialogType } from '@/components/common/Dialog'
 import CheckBox from '@/components/common/CheckBox'
 import Text from '@/components/common/Text'
+import Slider from '@/screens/Home/Views/Setting/components/Slider'
 import Button from '@/screens/Home/Views/Setting/components/Button'
 import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
@@ -13,7 +14,7 @@ import { qualityOrder } from '@/core/engines/strategy'
 import { downloadChoices, probeDownloadQualities } from './downloadQualities'
 import { requestDownloadDetails } from './txDownload'
 import { createSizeLookup, listedSize, type DownloadSizes } from './downloadSizes'
-import { chooseFolder, type DownloadOptions, initDownloads, saveOptions, enqueueMany } from './downloadQueue'
+import { chooseFolder, downloadConcurrency, type DownloadOptions, initDownloads, saveOptions, enqueueMany } from './downloadQueue'
 import { useFilePicker, type FileTarget } from './useFilePicker'
 import SettingsDialogActions from './SettingsDialogActions'
 
@@ -179,6 +180,7 @@ export function DownloadPreferences({ onClose }: CloseProps) {
       if (folder) update({ folder })
     } catch { Alert.alert(t('fs_dl_permission')) } finally { setBusy(false) }
   }
+  const setConcurrency = (maxConcurrent: number) => { update({ maxConcurrent }) }
   const heading = (title: string) => <Text size={14} style={styles.heading} color={theme['c-font-label']}>{title}</Text>
   const flag = (key: 'embedCover' | 'embed' | 'sidecar' | 'translation' | 'roma' | 'awlrc' | 'allowFallback', title: string) => options && (
     <CheckBox compact size={0.94} check={options[key]} disabled={busy} label={title} marginBottom={6} onChange={value => { update({ [key]: value }) }} />
@@ -193,6 +195,16 @@ export function DownloadPreferences({ onClose }: CloseProps) {
         {expanded && <QualityList tiers={qualityOrder} selected={options.quality} disabled={busy} select={quality => { update({ quality }); expand(false) }} />}
         {flag('allowFallback', t('fs_convert'))}
         <Text color={theme['c-font-label']} size={12}>{t(options.allowFallback ? 'fs_dl_size' : 'fs_dl_strict_note')}</Text>
+        {heading(t('fs_dl_max_concurrent') + ' · ' + options.maxConcurrent)}
+        <View style={styles.concurrency}>
+          <Text size={12} color={theme['c-font-label']}>{downloadConcurrency.min}</Text>
+          <Slider
+            accessibilityLabel={t('fs_dl_max_concurrent')} disabled={busy}
+            minimumValue={downloadConcurrency.min} maximumValue={downloadConcurrency.max} step={1}
+            value={options.maxConcurrent} onValueChange={setConcurrency} onSlidingComplete={setConcurrency}
+          />
+          <Text size={12} color={theme['c-font-label']}>{downloadConcurrency.max}</Text>
+        </View>
         {heading(t('fs_dl_name_order'))}
         <CheckBox compact size={0.94} need check={options.artistFirst} disabled={busy} label={t('fs_dl_rename')} marginBottom={6} onChange={() => { update({ artistFirst: true }) }} />
         <CheckBox compact size={0.94} need check={!options.artistFirst} disabled={busy} label={t('fs_dl_name_title')} onChange={() => { update({ artistFirst: false }) }} />
@@ -246,6 +258,7 @@ const styles = createStyle({
   retry: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' },
   retryButton: { paddingVertical: 5, paddingRight: 10 },
   heading: { marginTop: 12, marginBottom: 7 },
+  concurrency: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   indent: { paddingLeft: 20 },
   qualityHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', paddingBottom: 10 },
   tools: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', paddingVertical: 6 },
